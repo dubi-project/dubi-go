@@ -68,7 +68,7 @@ func (m *Meta) nextWriteID() string {
 	m.writes++
 	id := m.Id()
 	if m.writeScope != "" {
-		id += ":" + m.writeScope
+		id += "-" + m.writeScope
 	}
 	return id + "." + strconv.FormatUint(m.writes, 36)
 }

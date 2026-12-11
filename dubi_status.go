@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	. "github.com/dubi-project/dubi-go/base"
-	"github.com/dubi-project/dubi-go/internal/client"
+	"github.com/dubi-project/dubi-go/client"
 )
 
 // DUBI public error codes become built-in statuses named "dubi.<code>".

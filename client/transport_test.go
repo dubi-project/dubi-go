@@ -198,7 +198,7 @@ func TestOptionsValidation(t *testing.T) {
 		{Endpoints: []string{"https://a"}, Token: "bad token"},
 		{Endpoints: []string{"https://a"}, Token: "t", CA: []byte("not pem")},
 	} {
-		if _, err := New(o); !errors.Is(err, ErrInvalid) {
+		if _, err := New(o); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("New(%+v) = %v", o, err)
 		}
 	}

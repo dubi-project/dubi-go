@@ -6,6 +6,13 @@ The Go SDK and development framework for DUBI applications.
 > (`docs/adr/0020-dubi-dev.md`): DUBI only, zero configuration, every platform
 > capability on ctx. `main` stays as is for existing users.
 
+## SDK
+
+[`client`](client/README.md) is the standalone DUBI SDK for Go: Config, Cache,
+File and Log over the public API, usable without the framework. It follows the
+language-neutral DUBI SDK standard (`dubi-spec/docs/api/sdk.md`). The framework
+below builds on it.
+
 ## Zero configuration
 
 An endpoint and a Token are all a process needs. The Tenant is the one bound to

@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	. "github.com/dubi-project/dubi-go/base"
-	"github.com/dubi-project/dubi-go/internal/client"
+	"github.com/dubi-project/dubi-go/client"
 )
 
 // connection is the process's verified link to DUBI. The Tenant comes from the

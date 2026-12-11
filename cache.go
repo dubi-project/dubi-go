@@ -8,7 +8,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
-	"github.com/dubi-project/dubi-go/internal/client"
+	"github.com/dubi-project/dubi-go/client"
 )
 
 const (
