@@ -2,6 +2,7 @@ package dubi
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -23,6 +24,10 @@ type Meta struct {
 	tokenData Token
 	result    Res
 	attempt   int
+	// writeScope separates write request IDs of a Meta copy that keeps its
+	// parent's request ID (a synchronous BUS call); writes counts them.
+	writeScope string
+	writes     uint64
 }
 
 // NewMeta creates a request metadata object with a background context and a
@@ -52,7 +57,20 @@ func (m *Meta) Reset(ctx context.Context) *Meta {
 	m.tokenData = Token{}
 	m.result = nil
 	m.attempt = 0
+	m.writeScope = ""
+	m.writes = 0
 	return m
+}
+
+// nextWriteID returns a new DUBI request ID for one logical write. Retries of
+// that write reuse it; it is never regenerated for the same operation.
+func (m *Meta) nextWriteID() string {
+	m.writes++
+	id := m.Id()
+	if m.writeScope != "" {
+		id += ":" + m.writeScope
+	}
+	return id + "." + strconv.FormatUint(m.writes, 36)
 }
 
 func (m *Meta) WithContext(ctx context.Context) *Meta {

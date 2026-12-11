@@ -82,7 +82,7 @@ func TestBusRequestAndInvokeRouting(t *testing.T) {
 }
 
 func TestBusBroadcastAndDispatch(t *testing.T) {
-	rt := testRuntime(WithRole("worker"), WithTenant("tenant"))
+	rt := testRuntime(WithRole("worker"), withTenant("tenant"))
 	seen := make(chan string, 16)
 	for name, group := range map[string]string{"mail.a": "mail", "mail.b": "mail", "audit": "audit", "default": ""} {
 		rt.Register(name, Service{Listen: "created", Group: group, Action: func(ctx *Context) { seen <- ctx.Name }})
@@ -375,7 +375,7 @@ func mountTestBus(t *testing.T, hook *testBusHook) {
 }
 
 func TestBusHookTakeoverAndProfileCatalog(t *testing.T) {
-	rt := testRuntime(WithEndpoint("reserved-server:7000"), WithRole("worker"))
+	rt := testRuntime(WithRole("worker"))
 	hook := &testBusHook{}
 	mountTestBus(t, hook)
 	rt.Register("keep", Service{Listen: "topic", Retry: []time.Duration{time.Second}, Action: func(*Context) Map { return Map{"local": true} }})
@@ -488,19 +488,6 @@ func TestBusStartupRetryRebuildsSelectedSubscriptions(t *testing.T) {
 	}
 	if _, result := Invoke("removed"); result == nil || result.OK() {
 		t.Fatal("old subscription survived startup retry")
-	}
-}
-
-func TestBusServerDoesNotFallBackAndStartupCanRetry(t *testing.T) {
-	rt := testRuntime(WithEndpoint("server:7000"))
-	if err := rt.Run(""); !errors.Is(err, ErrBusServerUnavailable) {
-		t.Fatalf("server transport = %v", err)
-	}
-	Configure(WithEndpoints())
-	rt.Register("hello", Service{Action: func(*Context) Map { return Map{"ok": true} }})
-	startTestBus(t, rt)
-	if data, _ := Request("hello"); data["ok"] != true {
-		t.Fatalf("startup retry = %v", data)
 	}
 }
 

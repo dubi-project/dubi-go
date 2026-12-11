@@ -7,7 +7,7 @@ import (
 
 func TestRuntimeIdentityAndConnectionOptions(t *testing.T) {
 	rt := testRuntime(
-		WithTenant("tenant-a"), WithRole("web"), WithProfile("web"), WithNode("node-a"),
+		withTenant("tenant-a"), WithRole("web"), WithProfile("web"), WithNode("node-a"),
 		WithEndpoints("first:7000", "second:7000"),
 	)
 	if got, want := rt.Identity(), (Identity{Tenant: "tenant-a", Role: "web", Profile: "web", Node: "node-a"}); got != want {

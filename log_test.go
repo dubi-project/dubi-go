@@ -22,7 +22,7 @@ func captureStartupLog(t *testing.T) *bytes.Buffer {
 
 func TestStartupLogReportsEffectiveIdentityAndProfileSelection(t *testing.T) {
 	output := captureStartupLog(t)
-	rt := testRuntime(WithTenant("example"), WithRole("api"), WithProfile("web"), WithNode("worker-1"))
+	rt := testRuntime(withTenant("example"), WithRole("api"), WithProfile("web"), WithNode("worker-1"))
 	t.Cleanup(Reset)
 	rt.Register("web", Profile{Include: []string{"core:method:*"}})
 	rt.Register("user.get", Method{Action: func(*Context) Map { return Map{} }})

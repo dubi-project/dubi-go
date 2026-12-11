@@ -1,7 +1,6 @@
 package dubi
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,29 +8,33 @@ import (
 	. "github.com/dubi-project/dubi-go/base"
 )
 
-func TestConfigFileIdentityAndRunProfileOverride(t *testing.T) {
+func TestConfigFileIdentityAndConnectionOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	data := `{"dubi":{"tenant":"file-tenant","role":"file-role","profile":"file-profile","node":"file-node","endpoints":["file:7000"]},"web":{"port":8080}}`
+	data := `{"dubi":{"role":"file-role","profile":"file-profile","node":"file-node","endpoint":"file:7714","token":"file-token"},"web":{"port":8080}}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", path)
-	rt := testRuntime(WithTenant("override-tenant"), WithRole("override-role"), WithNode("override-node"), WithProfile("option-profile"), WithEndpoint("override:7000"))
-	// Identity/configuration are loaded before BUS selection. Until the server
-	// transport exists, configured endpoints explicitly reject local fallback.
-	if err := rt.Run(""); !errors.Is(err, ErrBusServerUnavailable) {
-		t.Fatalf("server BUS selection = %v", err)
+	rt := testRuntime(WithRole("override-role"), WithNode("override-node"), WithProfile("option-profile"), WithEndpoint("override:7714"))
+	rt.mu.Lock()
+	err := rt.loadConfig()
+	rt.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer rt.End()
-	if got, want := rt.Identity(), (Identity{Tenant: "override-tenant", Role: "override-role", Profile: "", Node: "override-node"}); got != want {
+	if got, want := rt.Identity(), (Identity{Role: "override-role", Profile: "option-profile", Node: "override-node"}); got != want {
 		t.Fatalf("runtime identity = %#v, want %#v", got, want)
 	}
-	if got := rt.Endpoints(); len(got) != 1 || got[0] != "override:7000" {
+	// Options win over the file; the file fills what is still missing.
+	if got := rt.Endpoints(); len(got) != 1 || got[0] != "override:7714" {
 		t.Fatalf("endpoints = %v", got)
+	}
+	if !rt.Connected() {
+		t.Fatal("file Token was not used")
 	}
 	config := rt.Config()
 	identity := config["dubi"].(Map)
-	if identity["profile"] != "" || identity["tenant"] != "override-tenant" {
+	if _, leaked := identity["token"]; leaked || identity["profile"] != "option-profile" {
 		t.Fatalf("delivered identity = %#v", identity)
 	}
 	if config["web"].(Map)["port"] != float64(8080) {

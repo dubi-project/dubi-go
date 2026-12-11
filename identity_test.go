@@ -8,16 +8,17 @@ func TestIdentityCommandLineOverridesEnvironment(t *testing.T) {
 		"DUBI_PROFILE": "env-profile", "DUBI_NODE": "env-node",
 	}
 	getenv := func(name string) string { return env[name] }
+	// The Tenant is bound to the Token; it is never read from configuration.
 	identity := parseIdentity(nil, getenv)
-	if identity != (Identity{Tenant: "env-tenant", Role: "env-role", Profile: "env-profile", Node: "env-node"}) {
+	if identity != (Identity{Role: "env-role", Profile: "env-profile", Node: "env-node"}) {
 		t.Fatalf("environment identity = %#v", identity)
 	}
 	identity = parseIdentity([]string{"--tenant=cli-tenant", "--role", "cli-role", "--profile", "cli-profile", "--node=cli-node"}, getenv)
-	if identity != (Identity{Tenant: "cli-tenant", Role: "cli-role", Profile: "cli-profile", Node: "cli-node"}) {
+	if identity != (Identity{Role: "cli-role", Profile: "cli-profile", Node: "cli-node"}) {
 		t.Fatalf("command line identity = %#v", identity)
 	}
-	identity = parseIdentity([]string{"--profile=", "--", "--tenant=ignored"}, getenv)
-	if identity.Profile != "" || identity.Tenant != "env-tenant" {
+	identity = parseIdentity([]string{"--profile=", "--", "--role=ignored"}, getenv)
+	if identity.Profile != "" || identity.Role != "env-role" {
 		t.Fatalf("explicit empty profile and argument terminator = %#v", identity)
 	}
 }
@@ -51,7 +52,7 @@ func TestMetaRequestIDsAreUnique(t *testing.T) {
 
 func TestRuntimeIdentityOptionsAndRunProfile(t *testing.T) {
 	rt := testRuntime(
-		WithTenant("tenant-a"),
+		withTenant("tenant-a"),
 		WithRole("worker"),
 		WithProfile("default"),
 		WithNode("node-a"),

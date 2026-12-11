@@ -30,9 +30,6 @@ func (rt *Runtime) loadConfig() error {
 	mergeConfig(config, loadConfigArguments())
 
 	if section, ok := config["dubi"].(Map); ok {
-		if rt.identity.Tenant == "" {
-			rt.identity.Tenant = stringValue(section["tenant"])
-		}
 		if rt.identity.Role == "" {
 			rt.identity.Role = stringValue(section["role"])
 		}
@@ -42,19 +39,15 @@ func (rt *Runtime) loadConfig() error {
 		if !rt.nodeSet {
 			rt.identity.Node = stringValue(section["node"])
 		}
+		// A local file may override the connection; environment variables and
+		// command-line flags already applied take precedence.
 		if len(rt.bootstrap.Endpoints) == 0 {
-			rt.bootstrap.Endpoints = configStringList(section["endpoints"])
+			rt.bootstrap.Endpoints = configStringList(section["endpoint"])
 		}
-		if auth, ok := section["auth"].(Map); ok {
-			if rt.bootstrap.Auth == nil {
-				rt.bootstrap.Auth = Map{}
-			}
-			for key, value := range auth {
-				if _, exists := rt.bootstrap.Auth[key]; !exists {
-					rt.bootstrap.Auth[key] = value
-				}
-			}
+		if rt.bootstrap.Token == "" {
+			rt.bootstrap.Token = stringValue(section["token"])
 		}
+		delete(section, "token")
 	}
 	if rt.identity.Node == "" {
 		rt.identity.Node = defaultNodeID()

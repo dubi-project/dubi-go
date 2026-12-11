@@ -57,6 +57,7 @@ type Runtime struct {
 	config       Map
 	configLoaded bool
 	bootstrap    Bootstrap
+	link         connectionState
 	state        lifecycle
 	transition   string
 	startupAt    time.Time
@@ -120,6 +121,7 @@ func resetRuntime(rt *Runtime) {
 	rt.transition = fresh.transition
 	rt.startupAt = fresh.startupAt
 	rt.mu.Unlock()
+	rt.resetConnection()
 }
 
 // Configure applies process-level options before Run.
@@ -164,15 +166,6 @@ func (rt *Runtime) Endpoints() []string {
 }
 
 func Endpoints() []string { return DefaultRuntime().Endpoints() }
-
-// Auth returns a copy of the connection authentication settings.
-func (rt *Runtime) Auth() Map {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	return cloneConfigMap(rt.bootstrap.Auth)
-}
-
-func Auth() Map { return DefaultRuntime().Auth() }
 
 // Run prepares and starts this Runtime, then returns. Process-level waiting is
 // provided by the package-level Run or Wait functions.
@@ -376,7 +369,15 @@ func (rt *Runtime) Setup(ctx context.Context) error {
 	}
 	config := cloneConfigMap(rt.config)
 	profileName := rt.identity.Profile
+	connecting := len(rt.bootstrap.Endpoints) > 0 || rt.bootstrap.Token != ""
 	rt.mu.Unlock()
+	// Fail fast: a configured but unusable connection must not start a
+	// process that silently runs without DUBI.
+	if connecting {
+		if _, res := rt.connect(ctx); res.Fail() {
+			return fmt.Errorf("dubi: connect: %w", res)
+		}
+	}
 	all := make([]Entry, 0)
 	profiles := make(map[string]Profile)
 	registered := globalRegistry.Entries()

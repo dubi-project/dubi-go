@@ -12,10 +12,9 @@ import (
 )
 
 var (
-	ErrBusNotReady          = errors.New("dubi: BUS is not running")
-	ErrBusNoService         = errors.New("dubi: BUS service not found")
-	ErrBusFull              = errors.New("dubi: memory BUS capacity exceeded")
-	ErrBusServerUnavailable = errors.New("dubi: Dubi Server BUS transport is not implemented; mount a BusHook to connect an external BUS")
+	ErrBusNotReady  = errors.New("dubi: BUS is not running")
+	ErrBusNoService = errors.New("dubi: BUS service not found")
+	ErrBusFull      = errors.New("dubi: memory BUS capacity exceeded")
 )
 
 // BusHook is implemented by a mounted Module to replace the default BUS.
@@ -110,7 +109,7 @@ type busController struct {
 var bus busController
 
 // prepare runs after registration and before module Setup. Only the selected
-// implementation is allocated. Server endpoints must never silently fall back.
+// implementation is allocated.
 func (b *busController) prepare(rt *Runtime, modules []Module) error {
 	b.stop()
 	for _, item := range serviceCatalog() {
@@ -131,9 +130,8 @@ func (b *busController) prepare(rt *Runtime, modules []Module) error {
 	}
 	var memory *memoryBus
 	if hook == nil {
-		if len(rt.Endpoints()) > 0 {
-			return ErrBusServerUnavailable
-		}
+		// Until DUBI provides a Bus module, a connected process still uses the
+		// process-local memory BUS (ADR-0020); it does not cross processes.
 		options, err := parseMemoryBusOptions(rt.Config())
 		if err != nil {
 			return err
@@ -276,7 +274,11 @@ func copyBusMeta(meta *Meta, ctx context.Context, newID bool) *Meta {
 	copy.tokenData.Payload = cloneConfigMap(meta.tokenData.Payload)
 	if newID || copy.id == "" {
 		copy.id = newRequestID()
+		copy.writeScope = ""
+	} else {
+		copy.writeScope = newWriteScope()
 	}
+	copy.writes = 0
 	copy.attempt = 0
 	return &copy
 }

@@ -1,0 +1,167 @@
+package dubi
+
+import (
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeDubi is a minimal TLS stand-in for the DUBI API Gateway: identity and
+// the Cache entry operations, with request-ID replay like the real server.
+type fakeDubi struct {
+	t      *testing.T
+	server *httptest.Server
+	ca     []byte
+
+	mu         sync.Mutex
+	entries    map[string]fakeEntry // cachebase/key
+	receipts   map[string]string    // request ID -> response body
+	requestIDs []string
+	cachebases map[string]string // key -> id
+	// failNext makes the next n writes commit but answer outcome_unknown.
+	failNext int
+}
+
+type fakeEntry struct {
+	value   []byte
+	version int
+}
+
+func newFakeDubi(t *testing.T) *fakeDubi {
+	f := &fakeDubi{t: t, entries: map[string]fakeEntry{}, receipts: map[string]string{}, cachebases: map[string]string{"sessions": "cachebase_7"}}
+	f.server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.server.Close)
+	f.ca = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw})
+	return f
+}
+
+// connect points the default Runtime at the fake server.
+func (f *fakeDubi) connect(t *testing.T) *Runtime {
+	rt := testRuntime(WithEndpoint(f.server.URL), WithToken("good-token"))
+	rt.mu.Lock()
+	rt.bootstrap.CA = f.ca
+	rt.mu.Unlock()
+	t.Cleanup(Reset)
+	return rt
+}
+
+func (f *fakeDubi) reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (f *fakeDubi) fail(w http.ResponseWriter, status int, code string) {
+	f.reply(w, status, map[string]string{"code": code, "message": code})
+}
+
+func (f *fakeDubi) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer good-token" {
+		f.fail(w, 401, "unauthorized")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	q := r.URL.Query()
+	space := q.Get("cachebase_id")
+	id := r.Header.Get("Dubi-Request-ID")
+	if r.Method != "GET" {
+		if id == "" {
+			f.fail(w, 400, "invalid_request")
+			return
+		}
+		f.requestIDs = append(f.requestIDs, id)
+		if body, ok := f.receipts[id]; ok {
+			if f.failNext > 0 {
+				f.failNext--
+				f.fail(w, 503, "outcome_unknown")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+			return
+		}
+	}
+	var status int
+	var out any
+	switch {
+	case r.URL.Path == "/v1/me":
+		status, out = 200, map[string]string{"tenant_id": "tenant_fake"}
+	case r.URL.Path == "/v1/cache/cachebases":
+		items := []map[string]string{}
+		for key, id := range f.cachebases {
+			items = append(items, map[string]string{"id": id, "key": key})
+		}
+		status, out = 200, map[string]any{"items": items, "next_cursor": ""}
+	case r.URL.Path == "/v1/cache":
+		items := []map[string]string{}
+		for name := range f.entries {
+			s, key, _ := strings.Cut(name, "/")
+			if s == space && strings.HasPrefix(key, q.Get("prefix")) {
+				items = append(items, map[string]string{"key": key})
+			}
+		}
+		status, out = 200, map[string]any{"items": items, "next_cursor": ""}
+	case r.URL.Path == "/v1/cache/entry":
+		name := space + "/" + q.Get("key")
+		entry, exists := f.entries[name]
+		switch r.Method {
+		case "GET":
+			if !exists {
+				f.fail(w, 404, "not_found")
+				return
+			}
+			status, out = 200, map[string]any{"version": strconv.Itoa(entry.version), "value": entry.value, "expires_at": 0, "ttl_ms": -1}
+		case "PUT":
+			var m struct {
+				Value    []byte `json:"value"`
+				Version  string `json:"version"`
+				IfAbsent bool   `json:"if_absent"`
+			}
+			if json.NewDecoder(r.Body).Decode(&m) != nil {
+				f.fail(w, 400, "invalid_request")
+				return
+			}
+			if m.IfAbsent && exists || m.Version != "" && (!exists || m.Version != strconv.Itoa(entry.version)) {
+				f.fail(w, 409, "version_conflict")
+				return
+			}
+			f.entries[name] = fakeEntry{value: m.Value, version: entry.version + 1}
+			status, out = 200, map[string]any{"request_id": id, "version": strconv.Itoa(entry.version + 1)}
+		case "DELETE":
+			delete(f.entries, name)
+			status, out = 200, map[string]any{"request_id": id, "deleted": exists}
+		}
+	case r.URL.Path == "/v1/cache/increment":
+		var m struct {
+			Delta string `json:"delta"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		name := space + "/" + q.Get("key")
+		delta, _ := strconv.ParseInt(m.Delta, 10, 64)
+		current, _ := strconv.ParseInt(string(f.entries[name].value), 10, 64)
+		next := strconv.FormatInt(current+delta, 10)
+		f.entries[name] = fakeEntry{value: []byte(next), version: f.entries[name].version + 1}
+		status, out = 200, map[string]any{"request_id": id, "value": next}
+	default:
+		f.fail(w, 404, "not_found")
+		return
+	}
+	body, _ := json.Marshal(out)
+	if r.Method != "GET" {
+		f.receipts[id] = string(body)
+		if f.failNext > 0 {
+			f.failNext--
+			f.fail(w, 503, "outcome_unknown")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}

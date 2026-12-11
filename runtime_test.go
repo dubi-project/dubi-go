@@ -105,6 +105,11 @@ func init() {
 	Mount(testReceiverModule)
 }
 
+// withTenant stands in for the Tenant a connection learns from its Token.
+func withTenant(tenant string) RuntimeOption {
+	return func(rt *Runtime) { rt.identity.Tenant = tenant }
+}
+
 func testRuntime(options ...RuntimeOption) *Runtime {
 	Reset()
 	Configure(options...)

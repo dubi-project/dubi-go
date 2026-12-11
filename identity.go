@@ -10,16 +10,13 @@ import (
 	"sync/atomic"
 )
 
-// Identity describes the process configuration scope.
+// Identity describes the process configuration scope. Tenant is never
+// configured: it is the Tenant bound to the DUBI Token, set once connected.
 type Identity struct {
 	Tenant  string
 	Role    string
 	Profile string
 	Node    string
-}
-
-func WithTenant(tenant string) RuntimeOption {
-	return func(rt *Runtime) { rt.identity.Tenant = strings.TrimSpace(tenant) }
 }
 
 func WithRole(role string) RuntimeOption {
@@ -70,6 +67,15 @@ func newRequestID() string {
 	return string(value)
 }
 
+// newWriteScope is a short random scope for a Meta copy sharing a request ID.
+func newWriteScope() string {
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		panic("dubi: cannot generate write scope: " + err.Error())
+	}
+	return hex.EncodeToString(buf)
+}
+
 func defaultNodeID() string {
 	processNode.Do(func() {
 		processNode.value = newNodeID()
@@ -91,7 +97,7 @@ func parseIdentity(args []string, getenv func(string) string) Identity {
 		}
 		return strings.TrimSpace(getenv("DUBI_" + strings.ToUpper(name)))
 	}
-	return Identity{Tenant: value("tenant"), Role: value("role"), Profile: value("profile"), Node: value("node")}
+	return Identity{Role: value("role"), Profile: value("profile"), Node: value("node")}
 }
 
 func commandValue(args []string, name string) (string, bool) {

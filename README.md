@@ -1,6 +1,48 @@
 # dubi-go
 
-The Go runtime and SDK for DUBI applications.
+The Go SDK and development framework for DUBI applications.
+
+> Branch `next` reimplements dubi-go per ADR-0020 in the DUBI server repository
+> (`docs/adr/0020-dubi-dev.md`): DUBI only, zero configuration, every platform
+> capability on ctx. `main` stays as is for existing users.
+
+## Zero configuration
+
+An endpoint and a Token are all a process needs. The Tenant is the one bound to
+the Token; resources and settings come from DUBI.
+
+```bash
+DUBI_ENDPOINT=https://dubi.example.com:7714 DUBI_TOKEN=... ./app
+```
+
+Flags `--dubi-endpoint` / `--dubi-token` and `dubi.Connect(endpoint, token)`
+do the same. A configured but unusable connection stops startup instead of
+running without DUBI. `DUBI_CA` (PEM file) temporarily pins a private cluster
+API CA until Tokens carry its fingerprint.
+
+## Capabilities on ctx
+
+Every Method, Service and Web context embeds `Meta`, so capabilities are used
+from ctx; outside the framework, `dubi.NewMeta()` gives one. Calls carry the
+Meta's context, deadline and request identity.
+
+```go
+cache := ctx.Cache()            // the Tenant's default Cachebase
+cache.Write("user:1", Map{"name": "alice"}, time.Hour)
+user := cache.Read("user:1")     // nil when missing
+if !cache.Create("lock", ctx.Id()) && cache.Result().Status() == "dubi.version_conflict" {
+	// someone else holds it
+}
+if cache.Result().Status() == "dubi.outcome_unknown" {
+	cache.Resend() // same request ID: takes effect at most once
+}
+```
+
+DUBI error codes are statuses named `dubi.<code>`. `dubi.outcome_unknown` means
+a write may have committed; it is retriable only through `Resend`, never by
+issuing a new write.
+
+## Framework
 
 The framework uses a dynamic registration model:
 
@@ -79,39 +121,6 @@ Process-wide resources use `dubi.AssetFS(fsys)`, accepting `embed.FS`,
 `AssetFile`, `AssetDir`, and `AssetStat` read its files and metadata.
 Resources do not participate in Registry or Profile selection. See the
 [embedded static-file example](examples/assets) and [Web documentation](web/README.md).
-
-The Data module is included as a single package. Import it for its process
-module registration, then select one of the built-in database types in the
-configuration; there is no application-level type registry:
-
-```go
-import _ "github.com/dubi-project/dubi-go/data"
-```
-
-```yaml
-data:
-  default:
-    type: sqlite # sqlite, mysql, pgsql, or mongodb
-    url: file:app.db
-```
-
-For one connection, `data` may use `type`, `url`, and the other connection
-options directly. For more than one connection, put named connection objects
-under `data.connections` (or use named keys such as `default` and `analytics`).
-Every connection must name its type explicitly; SQLite is not selected
-implicitly when the type is missing.
-
-The API keeps the concise infrago-style form:
-
-```go
-db := data.Base()
-defer db.Close()
-users := db.Table("users")
-users.Insert(base.Map{"name": "alice"})
-if err := db.Error(); err != nil {
-    // Error is a stable read; the next database call clears it.
-}
-```
 
 Authentication is built into the process runtime. `web.Router` can require a signed
 and/or authenticated Token, and `Router.Kind` limits the identity type:
