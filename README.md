@@ -161,6 +161,5 @@ auth:
   ttl: 24h
 ```
 
-The independent [Logbase HTTP client](logbase/README.md) provides immutable log
-batches, stable retries, optional gzip and a bounded automatic batching writer,
-plus typed queries/paging, aggregation, export, Tail and Logbase/job management.
+Logs go through the standalone [DUBI SDK](client/README.md): `c.Logbase(name)`
+appends records with safe retries and queries them back.
