@@ -14,18 +14,18 @@ import (
 func TestLibraryFoundationIgnoresProfileSelection(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register("minimal", Profile{
+	Register("minimal", Profile{
 		Include: []string{"web:router:*"},
 		Exclude: []string{"core:library:*", "core:method:*"},
 	})
-	rt.Register("mail.sendcloud", &Library{
+	Register("mail.sendcloud", &Library{
 		Name: "SendCloud", Desc: "Reusable mail methods",
 		Settings: Map{"account": "default"},
 		Methods: Methods{"send": {Action: func(ctx *Context) Map {
 			return Map{"account": ctx.Settings["account"], "subject": ctx.Args["subject"]}
 		}}},
 	})
-	rt.Register("business", Method{Action: func(*Context) Map { return Map{"business": true} }})
+	Register("business", Method{Action: func(*Context) Map { return Map{"business": true} }})
 	if err := rt.Run("minimal"); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestLibraryFoundationIgnoresProfileSelection(t *testing.T) {
 	if len(entries) != 1 || entries[0].Key() != "core:library:mail.sendcloud" {
 		t.Fatalf("foundation library missing from entries: %+v", entries)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	lib := meta.Library("mail.sendcloud")
 	data := lib.Invoke("send", Map{"subject": "hello"})
 	if lib.Result().Fail() || data["account"] != "default" || data["subject"] != "hello" {
@@ -52,7 +52,7 @@ func TestLibrarySettingsPrecedenceAndIsolation(t *testing.T) {
 	t.Cleanup(Reset)
 	defaults := Map{"choice": "library", "nested": Map{"value": "original"}, "list": []any{Map{"value": "original"}}}
 	methodDefaults := Map{"choice": "method", "method": true}
-	rt.Register("provider", Library{Settings: defaults, Methods: Methods{
+	Register("provider", Library{Settings: defaults, Methods: Methods{
 		"read": {Settings: methodDefaults, Action: func(ctx *Context) Map {
 			data := Map{"choice": ctx.Settings["choice"], "method": ctx.Settings["method"], "nested": ctx.Settings["nested"].(Map)["value"], "list": ctx.Settings["list"].([]any)[0].(Map)["value"]}
 			ctx.Settings["nested"].(Map)["value"] = "mutated"
@@ -64,7 +64,7 @@ func TestLibrarySettingsPrecedenceAndIsolation(t *testing.T) {
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	overrides := Map{"choice": "caller"}
 	lib := meta.Library("provider", overrides, Map{"choice": "last"})
 	overrides["choice"] = "changed after binding"
@@ -92,18 +92,18 @@ func TestLibraryReusesMetaMappingAndResult(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
 	type requestKey struct{}
-	meta := NewMeta().WithContext(context.WithValue(context.Background(), requestKey{}, "request-value"))
+	meta := NewContext(context.WithValue(context.Background(), requestKey{}, "request-value"))
 	meta.Language("zh")
 	meta.TraceId("trace-1")
 	called := 0
 	sentinel := ResultOf(17, "library test failed")
-	rt.Register("local", Library{Methods: Methods{
+	Register("local", Library{Methods: Methods{
 		"get": {
 			Args: Vars{"id": {Type: "int", Required: true}},
 			Data: Vars{"id": {Type: "int", Required: true}},
 			Action: func(ctx *Context) Map {
 				called++
-				if ctx.Meta != meta || ctx.Id() != meta.Id() || ctx.TraceId() != "trace-1" || ctx.Language() != "zh" || ctx.Context.Value(requestKey{}) != "request-value" {
+				if ctx.request != meta.request || ctx.Id() != meta.Id() || ctx.TraceId() != "trace-1" || ctx.Language() != "zh" || ctx.Value(requestKey{}) != "request-value" {
 					t.Error("Library lost request Meta")
 				}
 				return Map{"id": ctx.Args["id"], "extra": true}
@@ -143,15 +143,15 @@ func TestLibraryReusesMetaMappingAndResult(t *testing.T) {
 func TestLibraryMethodsAreLocalAndNamesAreNormalized(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register(" .MAIL.Provider. ", Library{Methods: Methods{
+	Register(" .MAIL.Provider. ", Library{Methods: Methods{
 		" .Send. ": {Action: func(ctx *Context) Map { return Map{"name": ctx.Name} }},
 	}})
 	serviceCalled := false
-	rt.Register("remote.send", Service{Action: func(*Context) Map { serviceCalled = true; return Map{} }})
+	Register("remote.send", Service{Action: func(*Context) Map { serviceCalled = true; return Map{} }})
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	if data := meta.Library(" .Mail.Provider. ").Invoke(" .SEND. "); data["name"] != "mail.provider.send" {
 		t.Fatalf("normalized method name: %v", data)
 	}
@@ -169,12 +169,12 @@ func TestLibraryMethodsAreLocalAndNamesAreNormalized(t *testing.T) {
 func TestExplicitMethodCanOverrideLibraryImplementation(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register("group", Library{Settings: Map{"shared": true}, Methods: Methods{"run": {Action: func(*Context) Map { return Map{"version": "original"} }}}})
-	rt.Register("group.run", Method{Action: func(ctx *Context) Map { return Map{"version": "override", "shared": ctx.Settings["shared"]} }})
+	Register("group", Library{Settings: Map{"shared": true}, Methods: Methods{"run": {Action: func(*Context) Map { return Map{"version": "original"} }}}})
+	Register("group.run", Method{Action: func(ctx *Context) Map { return Map{"version": "override", "shared": ctx.Settings["shared"]} }})
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
-	if data := NewMeta().Library("group").Invoke("run"); data["version"] != "override" || data["shared"] != true {
+	if data := NewContext(context.Background()).Library("group").Invoke("run"); data["version"] != "override" || data["shared"] != true {
 		t.Fatalf("Method override lost: %v", data)
 	}
 }
@@ -182,7 +182,7 @@ func TestExplicitMethodCanOverrideLibraryImplementation(t *testing.T) {
 func TestLibraryIsolatedAcrossConcurrentRequests(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register("shared", Library{Settings: Map{"nested": Map{"value": "original"}}, Methods: Methods{
+	Register("shared", Library{Settings: Map{"nested": Map{"value": "original"}}, Methods: Methods{
 		"read": {Action: func(ctx *Context) Map {
 			value := ctx.Settings["nested"].(Map)["value"]
 			ctx.Settings["nested"].(Map)["value"] = "changed"
@@ -195,7 +195,7 @@ func TestLibraryIsolatedAcrossConcurrentRequests(t *testing.T) {
 	var group sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		group.Go(func() {
-			lib := NewMeta().Library("shared", Map{"request": i})
+			lib := NewContext(context.Background()).Library("shared", Map{"request": i})
 			data := lib.Invoke("read")
 			if lib.Result().Fail() || data["request"] != i || data["value"] != "original" {
 				t.Errorf("request %d: %v %v", i, data, lib.Result())
@@ -207,7 +207,7 @@ func TestLibraryIsolatedAcrossConcurrentRequests(t *testing.T) {
 
 func TestResetClearsLibraryDefinitionsAndMethods(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("old", Library{Methods: Methods{"call": {Action: func(*Context) Map { return Map{} }}}})
+	Register("old", Library{Methods: Methods{"call": {Action: func(*Context) Map { return Map{} }}}})
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestResetClearsLibraryDefinitionsAndMethods(t *testing.T) {
 	if _, ok := core.methods["old.call"]; ok {
 		t.Fatal("Reset retained expanded Method")
 	}
-	lib := NewMeta().Library("old")
+	lib := NewContext(context.Background()).Library("old")
 	if data := lib.Invoke("call"); data != nil || lib.Result().OK() {
 		t.Fatal("old Library still callable after Reset")
 	}
@@ -228,17 +228,17 @@ func TestResetClearsLibraryDefinitionsAndMethods(t *testing.T) {
 func TestLibraryReplacementAfterFailedStartupRemovesOldMethods(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register("replace", Library{Methods: Methods{"old": {Action: func(*Context) Map { return Map{} }}}})
+	Register("replace", Library{Methods: Methods{"old": {Action: func(*Context) Map { return Map{} }}}})
 	testLifecycleModule.startError = errors.New("fail startup once")
 	if err := rt.Run(""); err == nil {
 		t.Fatal("expected startup failure")
 	}
-	rt.Register("replace", Library{Methods: Methods{"new": {Action: func(*Context) Map { return Map{"new": true} }}}})
+	Register("replace", Library{Methods: Methods{"new": {Action: func(*Context) Map { return Map{"new": true} }}}})
 	testLifecycleModule.startError = nil
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
-	lib := NewMeta().Library("replace")
+	lib := NewContext(context.Background()).Library("replace")
 	if !lib.InvokeFail("old") {
 		t.Fatal("old method survived Library replacement")
 	}

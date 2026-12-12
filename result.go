@@ -96,7 +96,7 @@ func RetryResult(res base.Res, args ...base.Any) base.Res {
 }
 
 // Error resolves the result text using Dubi's default language catalog.
-// Request-specific languages should be resolved through Meta.String or the
+// Request-specific languages should be resolved through Context.String or the
 // corresponding entry context.
 func (r *result) Error() string {
 	if r == nil || r.code == 0 {

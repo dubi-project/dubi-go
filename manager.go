@@ -12,7 +12,7 @@ import (
 // lifecycle implementation so Wait and signal handling stay small.
 type runtimeRegistry struct {
 	sync.Mutex
-	active *Runtime
+	active *process
 	wake   chan struct{}
 }
 
@@ -20,7 +20,7 @@ var runtimeManager = runtimeRegistry{
 	wake: make(chan struct{}),
 }
 
-func (m *runtimeRegistry) add(rt *Runtime) {
+func (m *runtimeRegistry) add(rt *process) {
 	m.Lock()
 	m.active = rt
 	close(m.wake)
@@ -28,7 +28,7 @@ func (m *runtimeRegistry) add(rt *Runtime) {
 	m.Unlock()
 }
 
-func (m *runtimeRegistry) remove(rt *Runtime) {
+func (m *runtimeRegistry) remove(rt *process) {
 	m.Lock()
 	if m.active == rt {
 		m.active = nil
@@ -38,7 +38,7 @@ func (m *runtimeRegistry) remove(rt *Runtime) {
 	m.Unlock()
 }
 
-func (m *runtimeRegistry) snapshot() (*Runtime, <-chan struct{}) {
+func (m *runtimeRegistry) snapshot() (*process, <-chan struct{}) {
 	m.Lock()
 	active := m.active
 	wake := m.wake

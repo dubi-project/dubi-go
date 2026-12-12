@@ -16,14 +16,14 @@ import (
 
 func setupViewTests(t *testing.T, files fstest.MapFS) {
 	t.Helper()
-	runtime := testRuntime()
+	dubi.Reset()
 	t.Cleanup(dubi.Reset)
 	previous := dubi.AssetFS()
 	t.Cleanup(func() { dubi.AssetFS(previous) })
 	dubi.AssetFS(files)
 	dubi.Register("en", dubi.Language{Accepts: []string{"en"}, Strings: Map{"hello": "Hello"}})
 	dubi.Register("uppercase", view.Helper{Action: strings.ToUpper})
-	if err := runtime.Setup(context.Background()); err != nil {
+	if err := dubi.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -32,7 +32,7 @@ func TestViewRendersAfterResponseFilters(t *testing.T) {
 	setupViewTests(t, fstest.MapFS{
 		"asset/views/page.html": {Data: []byte(`<h1>{% uppercase .model.title %}</h1>|{% .data.message %}|{% .locals.filtered %}|{% .settings.label %}|{% .args.id %}|{% string "hello" %}|{% language %}|{% timezone %}|{% uri "detail" .model.link %}|{% url "detail" .model.link %}|{% (ctx).Name %}`)},
 	})
-	server := newServerState(ServerConfig{Name: defaultServerName, Settings: Map{"label": "server"}}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{Settings: Map{"label": "server"}}, nil)
 	if err := server.register(map[string]Router{
 		"detail": {Uri: "/items/{id}", Settings: Map{"label": "route"}, Args: Vars{"id": {Type: "string", Required: true}}, Action: func(ctx *Context) {
 			ctx.Language("en")
@@ -67,10 +67,7 @@ func TestViewUsesSiteAndRequestLanguage(t *testing.T) {
 		"asset/views/shop/page.html":    {Data: []byte(`site default`)},
 		"asset/views/page.html":         {Data: []byte(`global`)},
 	})
-	server := newServerState(ServerConfig{
-		Name:  defaultServerName,
-		Sites: map[string]SiteConfig{"shop": {Domains: []string{"shop.example.test"}}},
-	}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, map[string]Site{"shop": {}})
 	if err := server.register(map[string]Router{"shop.page": {Uri: "/", Action: func(ctx *Context) { ctx.View("page") }}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +88,7 @@ func TestViewRenderFailureUsesErrorHandler(t *testing.T) {
 				"asset/views/error.html": {Data: []byte(`<h1>Rendering failed</h1>`)},
 			})
 			calls := 0
-			server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+			server := newServerState(Config{}, nil)
 			if err := server.register(map[string]Router{"page": {
 				Uri: "/", Action: func(ctx *Context) { ctx.View("page") },
 				Error: func(ctx *Context) {
@@ -119,7 +116,7 @@ func TestViewRenderFailureUsesErrorHandler(t *testing.T) {
 
 func TestViewMayBeReplacedBeforeRendering(t *testing.T) {
 	setupViewTests(t, fstest.MapFS{})
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{"page": {Uri: "/", Action: func(ctx *Context) { ctx.View("missing") }}},
 		map[string]Filter{"response": {Response: func(ctx *Context) { ctx.JSON(Map{"replaced": true}) }}}, nil); err != nil {
 		t.Fatal(err)

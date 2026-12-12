@@ -9,22 +9,21 @@ import (
 
 func TestEmptyCanBeRegisteredAndLoaded(t *testing.T) {
 	dubi.Reset()
-	rt := dubi.DefaultRuntime()
 	dubi.Register("filter", Filter{})
 	dubi.Register("handler", Handler{})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := rt.Setup(ctx); err != nil {
+	if err := dubi.Setup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.Open(ctx); err != nil {
+	if err := dubi.Open(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.Start(ctx); err != nil {
+	if err := dubi.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
-	if err := rt.End(); err != nil {
+	if err := dubi.End(); err != nil {
 		t.Fatal(err)
 	}
 	filters, handlers := Counts()

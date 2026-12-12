@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -33,7 +32,7 @@ var contextPool = sync.Pool{
 }
 
 // HTTP exposes the native HTTP request and response writer without shadowing
-// Meta.Request, the BUS service call.
+// Context.Request, the BUS service call.
 type HTTP struct {
 	Request  *stdhttp.Request
 	Response stdhttp.ResponseWriter
@@ -42,8 +41,8 @@ type HTTP struct {
 // Context is the HTTP request context. Router actions write responses through
 // this object and may explicitly invoke Dubi business operations when useful.
 type Context struct {
-	*dubi.Meta
-	metaValue dubi.Meta
+	*dubi.Context
+	base      dubi.Context
 	HTTP      HTTP
 	StartedAt time.Time
 	Name      string
@@ -51,14 +50,13 @@ type Context struct {
 	Method   string
 	Host     string
 	Site     string
-	Server   string
 	Ajax     bool
 	Path     string
 	Uri      string
 	Params   Map
 	Query    Map
 	Form     Map
-	Value    Map
+	Input    Map
 	Args     Map
 	Files    map[string][]*multipart.FileHeader
 	RemoteIP string
@@ -82,6 +80,9 @@ type Context struct {
 	routePattern string
 	streams      []io.Closer
 	routes       *routeRegistry
+	// secure is true when the client used HTTPS, directly or through a
+	// trusted reverse proxy.
+	secure bool
 }
 
 func (ctx *Context) Header(name string, values ...string) string {
@@ -451,13 +452,13 @@ func initContext(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.R
 	language := ""
 	ajax := request.Header.Get("X-Requested-With") != "" || request.Header.Get("Ajax") != ""
 	language = dubi.DetectLanguage(request.Header.Get("Accept-Language"))
-	meta := (&ctx.metaValue).Reset(request.Context())
+	meta := (&ctx.base).Reset(request.Context())
 	meta.Language(language)
 	output := responseWriterPool.Get().(*responseWriter)
 	output.ResponseWriter = writer
 	output.code = 0
 	output.Header()["X-Request-ID"] = []string{meta.Id()}
-	ctx.Meta = meta
+	ctx.Context = meta
 	ctx.HTTP.Request = request
 	ctx.HTTP.Response = output
 	ctx.StartedAt = time.Now()
@@ -465,7 +466,7 @@ func initContext(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.R
 	ctx.Method = request.Method
 	ctx.Host = request.Host
 	ctx.Site = ""
-	ctx.Server = ""
+	ctx.secure = false
 	ctx.Ajax = ajax
 	ctx.Path = request.URL.Path
 	ctx.Uri = request.RequestURI
@@ -473,7 +474,7 @@ func initContext(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.R
 	ctx.Params = resetMap(ctx.Params)
 	ctx.Query = resetMap(ctx.Query)
 	ctx.Form = resetMap(ctx.Form)
-	ctx.Value = resetMap(ctx.Value)
+	ctx.Input = resetMap(ctx.Input)
 	ctx.Args = resetMap(ctx.Args)
 	if ctx.Files == nil {
 		ctx.Files = make(map[string][]*multipart.FileHeader)
@@ -527,15 +528,9 @@ func releaseContext(ctx *Context) {
 		output.code = 0
 		responseWriterPool.Put(output)
 	}
-	if ctx.Meta != nil {
-		ctx.Meta.WithContext(context.Background())
-		ctx.Meta.TraceId("")
-		ctx.Meta.SpanId("")
-		ctx.Meta.Language("")
-		ctx.Meta.Token("")
-		ctx.Meta.Result(nil)
-	}
-	ctx.Meta = nil
+	// Drop the request's references; Reset starts the next one.
+	ctx.base = dubi.Context{}
+	ctx.Context = nil
 	ctx.HTTP.Request = nil
 	ctx.HTTP.Response = nil
 	ctx.StartedAt = time.Time{}
@@ -545,7 +540,7 @@ func releaseContext(ctx *Context) {
 	ctx.Data = resetMap(ctx.Data)
 	ctx.Settings = resetMap(ctx.Settings)
 	ctx.Locals = resetMap(ctx.Locals)
-	ctx.Value = resetMap(ctx.Value)
+	ctx.Input = resetMap(ctx.Input)
 	ctx.Args = resetMap(ctx.Args)
 	ctx.Params = resetMap(ctx.Params)
 	ctx.Query = resetMap(ctx.Query)

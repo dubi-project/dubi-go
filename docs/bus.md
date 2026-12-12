@@ -44,7 +44,7 @@ err = dubi.Enqueue("mail.welcome", Map{"id": "42"})
 err = dubi.Notify("user.created", Map{"id": "42"})
 ```
 
-On Meta, Request returns Map and stores the result in `ctx.Result()`. The other
+On `dubi.Context`, Request returns Map and stores the result in `ctx.Result()`. The other
 calls return error without changing that result. Request always uses BUS, even
 when a local Method has the same name. Invoke remains local-first with Request
 fallback; Execute remains local Method only.
@@ -113,7 +113,7 @@ always available, even if every component is excluded by the Profile.
 Calls become available after all modules finish Start. Use the process START
 trigger for startup work. Calls before Start or after Stop return ErrBusNotReady
 (unknown Notify names still return ErrNotificationNotFound). Request deadlines
-come from Meta.Context; handlers must cooperate with cancellation.
+come from the caller's ctx; handlers must cooperate with cancellation.
 
 ## Memory queue
 
@@ -201,7 +201,7 @@ no-op; a second external BUS implementation is a conflict. The memory BUS is
 neither allocated nor started when an external hook is selected.
 
 The hook implements Request, Broadcast, Dispatch, Enqueue, and Notify, each taking
-`(*dubi.Meta, string, base.Map)`. Request returns `(base.Map, base.Res)`;
+`(*dubi.Context, string, base.Map)`. Request returns `(base.Map, base.Res)`;
 the other methods return error. Hook methods receive detached metadata/payload
 snapshots, but their admission context ends on return: asynchronous implementations
 must transfer accepted work to their own lifecycle context and snapshot anything
@@ -227,7 +227,7 @@ into BUS, selects a group/listener, schedules retries, or selects a same-named
 Method. Incoming delivery does not require a local Notification declaration;
 that contract is validated by the producer. The Service still validates its Args. For a decoded remote delivery, the optional last
 argument `dubi.BusDelivery{ID: taskID, Attempt: attempt}` restores the ID and
-1-based queue attempt on a copied Meta. Omit Attempt (zero) for non-queue calls.
+1-based queue attempt on a copied Context. Omit Attempt (zero) for non-queue calls.
 Business code still cannot overwrite `ctx.Id()`.
 
 Host deliveries are available after Start, recover Action panics into failed

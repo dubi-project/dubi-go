@@ -10,11 +10,11 @@ func (v testFoundation) Foundation() bool { return v.enabled }
 func TestFoundationInterfaceControlsProfile(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
-	rt.Register("yes", testFoundation{enabled: true})
-	rt.Register("no", testFoundation{})
-	rt.Register("mime", Mime{"application/example"})
-	rt.Register("plain", []string{"application/example"})
-	rt.Register("selected", Profile{Include: []string{"unmatched:*"}, Exclude: []string{"example:resource:*", "basic:mime:*"}})
+	Register("yes", testFoundation{enabled: true})
+	Register("no", testFoundation{})
+	Register("mime", Mime{"application/example"})
+	Register("plain", []string{"application/example"})
+	Register("selected", Profile{Include: []string{"unmatched:*"}, Exclude: []string{"example:resource:*", "basic:mime:*"}})
 	if err := rt.Run("selected"); err != nil {
 		t.Fatal(err)
 	}

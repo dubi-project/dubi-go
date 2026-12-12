@@ -234,7 +234,7 @@ func TestHelperRegistrationIgnoresProfile(t *testing.T) {
 	dubi.AssetFS(fstest.MapFS{"asset/views/page.html": {Data: []byte(`{% greeting .model.name %}`)}})
 	dubi.Register("hello", &Helper{Alias: []string{"greeting"}, Action: func(name string) string { return "Hello " + name }})
 	dubi.Register("selected", dubi.Profile{Include: []string{"nonexistent:*"}, Exclude: []string{"view:*"}})
-	if err := dubi.DefaultRuntime().Run("selected"); err != nil {
+	if err := dubi.Launch("selected"); err != nil {
 		t.Fatal(err)
 	}
 	output, err := Parse(Body{View: "page", Model: Map{"name": "Ada"}})

@@ -1,6 +1,9 @@
 package dubi
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestIdentityCommandLineOverridesEnvironment(t *testing.T) {
 	env := map[string]string{
@@ -25,7 +28,7 @@ func TestIdentityCommandLineOverridesEnvironment(t *testing.T) {
 
 func TestRuntimeEmptyRunProfileOverridesWithProfile(t *testing.T) {
 	rt := testRuntime(WithProfile("missing"))
-	rt.Register("included", Method{})
+	Register("included", Method{})
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +46,8 @@ func TestRuntimeNodeDefaultsAreShared(t *testing.T) {
 }
 
 func TestMetaRequestIDsAreUnique(t *testing.T) {
-	first := NewMeta().Id()
-	second := NewMeta().Id()
+	first := NewContext(context.Background()).Id()
+	second := NewContext(context.Background()).Id()
 	if first == "" || second == "" || first == second {
 		t.Fatalf("request IDs are not unique: %q and %q", first, second)
 	}
@@ -61,7 +64,7 @@ func TestRuntimeIdentityOptionsAndRunProfile(t *testing.T) {
 	if identity.Tenant != "tenant-a" || identity.Role != "worker" || identity.Profile != "default" || identity.Node != "node-a" {
 		t.Fatalf("identity = %#v", identity)
 	}
-	rt.Register("default", Profile{})
+	Register("default", Profile{})
 	if err := rt.Run(); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +76,7 @@ func TestRuntimeIdentityOptionsAndRunProfile(t *testing.T) {
 	}
 
 	rt = testRuntime(WithProfile("default"))
-	rt.Register("web", Profile{})
+	Register("web", Profile{})
 	if err := rt.Run("web"); err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ func (ctx *Context) renderView(body viewBody) (string, error) {
 		Model: body.model,
 		Data: Map{
 			"config": ctx.Config, "settings": ctx.Settings,
-			"args": ctx.Args, "value": ctx.Value, "locals": ctx.Locals, "data": ctx.Data,
+			"args": ctx.Args, "input": ctx.Input, "locals": ctx.Locals, "data": ctx.Data,
 		},
 		Helpers: Map{
 			"string":  ctx.String,

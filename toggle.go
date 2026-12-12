@@ -22,7 +22,7 @@ var triggers triggerDispatcher
 func Toggle(name string, values ...Map) { triggers.toggle(name, false, values...) }
 
 // SyncToggle runs each listener in registration order, returning after all of
-// them finish. Each callback receives its own Meta and payload snapshot.
+// them finish. Each callback receives its own Context and payload snapshot.
 func SyncToggle(name string, values ...Map) { triggers.toggle(name, true, values...) }
 
 func (d *triggerDispatcher) toggle(name string, synchronous bool, values ...Map) {
@@ -56,7 +56,7 @@ func invokeTrigger(ctx context.Context, name, method string, value Map) {
 			log.Printf("dubi: trigger %q panic: %v", name, value)
 		}
 	}()
-	_, result := DefaultRuntime().Execute(NewMeta().WithContext(ctx), method, value)
+	_, result := proc().Execute(NewContext(ctx), method, value)
 	if result != nil && result.Fail() {
 		log.Printf("dubi: trigger %q failed: %v", name, result)
 	}

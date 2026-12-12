@@ -18,12 +18,12 @@ const (
 
 var resCacheNoEntry = Result(1, "dubi.cache.miss", "缓存键不存在或已过期")
 
-// Cache is a DUBI Cache handle bound to one Meta: every call carries that
-// Meta's context, deadline and request identity. Values are stored as JSON.
+// Cache is a DUBI Cache handle bound to one Context: every call carries that
+// Context's context, deadline and request identity. Values are stored as JSON.
 // The handle records the result of its latest call in Result(); a cache miss
 // is not a failure.
 type Cache struct {
-	meta   *Meta
+	meta   *Context
 	name   string
 	result Res
 	last   *pendingWrite
@@ -46,7 +46,7 @@ type pendingWrite struct {
 
 // Cache returns a handle on a Cachebase. Without a name, or with "default",
 // it uses the Tenant's protected default Cachebase; no setup is needed.
-func (m *Meta) Cache(name ...string) *Cache {
+func (m *Context) Cache(name ...string) *Cache {
 	c := &Cache{meta: m, result: OK}
 	if len(name) > 0 && name[0] != "default" {
 		c.name = name[0]
@@ -239,12 +239,12 @@ func (c *Cache) write(r client.Request, key string, out any) bool {
 }
 
 func (c *Cache) send(p *pendingWrite) bool {
-	conn, res := DefaultRuntime().connect(c.meta.Context())
+	conn, res := proc().connect(c.meta.std())
 	if res.Fail() {
 		c.result = res
 		return false
 	}
-	err := conn.client.Do(c.meta.Context(), p.request, p.out)
+	err := conn.client.Do(c.meta.std(), p.request, p.out)
 	c.result = dubiResult(err)
 	if c.result.Status() == resOutcomeUnknown.Status() {
 		c.last = p
@@ -259,7 +259,7 @@ func (c *Cache) call(r client.Request, key string, out any) bool {
 	if conn == nil {
 		return false
 	}
-	err := conn.client.Do(c.meta.Context(), r, out)
+	err := conn.client.Do(c.meta.std(), r, out)
 	c.result = dubiResult(err)
 	return c.result.OK()
 }
@@ -267,7 +267,7 @@ func (c *Cache) call(r client.Request, key string, out any) bool {
 // prepare connects, resolves the Cachebase and sets the key query. It
 // returns nil, with the failure recorded, when the call cannot proceed.
 func (c *Cache) prepare(r *client.Request, key string) *connection {
-	conn, res := DefaultRuntime().connect(c.meta.Context())
+	conn, res := proc().connect(c.meta.std())
 	if res.Fail() {
 		c.result = res
 		return nil
@@ -310,7 +310,7 @@ func (c *Cache) cachebaseID(conn *connection) (string, Res) {
 		if cursor != "" {
 			query.Set("cursor", cursor)
 		}
-		if err := conn.client.Do(c.meta.Context(), client.Request{Method: "GET", Path: cachePath + "/cachebases", Query: query}, &page); err != nil {
+		if err := conn.client.Do(c.meta.std(), client.Request{Method: "GET", Path: cachePath + "/cachebases", Query: query}, &page); err != nil {
 			return "", dubiResult(err)
 		}
 		for _, item := range page.Items {

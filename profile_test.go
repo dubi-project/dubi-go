@@ -23,9 +23,9 @@ func TestConfiguredProfilesFilterAndInherit(t *testing.T) {
 	}
 	rt.configLoaded = true
 	rt.identity.Profile = "web"
-	rt.Register("user.get", Method{})
-	rt.Register("internal", Method{})
-	rt.Register("mail.send", Service{})
+	Register("user.get", Method{})
+	Register("internal", Method{})
+	Register("mail.send", Service{})
 
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)

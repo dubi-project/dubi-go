@@ -12,7 +12,7 @@ func TestExpandRoutePathEscapesSingleAndMultiParameters(t *testing.T) {
 }
 
 func TestRouteRegistryUsesFirstURIAsCanonical(t *testing.T) {
-	registry := newRouteRegistry(ServerConfig{Name: defaultServerName})
+	registry := newRouteRegistry(Config{}, siteHosts{single: true})
 	registry.add("user", "user", "user", "/users/{id}", "")
 	registry.add("user", "user", "user", "/people/{id}", "")
 

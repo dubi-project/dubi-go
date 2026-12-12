@@ -11,9 +11,9 @@ import (
 )
 
 func TestJSONPriceIntegerMapping(t *testing.T) {
-	testRuntime()
+	dubi.Reset()
 	t.Cleanup(dubi.Reset)
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{"price": {
 		Method: http.MethodPost,
 		Uri:    "/price",

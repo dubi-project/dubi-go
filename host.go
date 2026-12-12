@@ -19,7 +19,7 @@ type Host interface {
 	// InvokeLocalService executes one attempt for an exact registration name
 	// already bound by the transport subscription. It never routes through BUS,
 	// resolves a notification/group, schedules retries, or executes a Method.
-	InvokeLocalService(meta *Meta, name string, value Map, delivery ...BusDelivery) (Map, Res, bool)
+	InvokeLocalService(meta *Context, name string, value Map, delivery ...BusDelivery) (Map, Res, bool)
 }
 
 type moduleHost struct{}
@@ -31,7 +31,7 @@ func (moduleHost) SyncToggle(name string, values ...Map) { SyncToggle(name, valu
 
 func (moduleHost) Services() []ServiceInfo { return serviceCatalog() }
 
-func (moduleHost) InvokeLocalService(meta *Meta, name string, value Map, delivery ...BusDelivery) (data Map, result Res, found bool) {
+func (moduleHost) InvokeLocalService(meta *Context, name string, value Map, delivery ...BusDelivery) (data Map, result Res, found bool) {
 	// Track incoming deliveries as well as outgoing calls. They must stop before
 	// another module can close the resources used by the business Action.
 	_, local, done, err := bus.acquire(meta)
@@ -51,5 +51,5 @@ func (moduleHost) InvokeLocalService(meta *Meta, name string, value Map, deliver
 		}
 		local.attempt = delivery[0].Attempt
 	}
-	return DefaultRuntime().invokeLocalService(local, name, value)
+	return proc().invokeLocalService(local, name, value)
 }

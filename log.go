@@ -9,7 +9,7 @@ import (
 
 // logStartup reports readiness only after every module has started. The
 // standard Go logger lets applications redirect output with log.SetOutput.
-func (rt *Runtime) logStartup(moduleCount int) {
+func (rt *process) logStartup(moduleCount int) {
 	rt.mu.Lock()
 	identity, entries, started := rt.identity, len(rt.entries), rt.startupAt
 	rt.mu.Unlock()

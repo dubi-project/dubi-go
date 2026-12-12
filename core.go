@@ -1,6 +1,7 @@
 package dubi
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ func (c *coreModule) Register(name string, value any) {
 
 func (c *coreModule) registerService(name string, service Service) {
 	service.Listens = serviceListeners(service.Listen, service.Listens)
-	service.Group = serviceGroup(service.Group, DefaultRuntime().Identity())
+	service.Group = serviceGroup(service.Group, proc().Identity())
 	service.Retry = append([]time.Duration(nil), service.Retry...)
 	service.Settings = cloneConfigMap(service.Settings)
 	service.Args = cloneTriggerVars(service.Args, false)
@@ -148,7 +149,7 @@ func (*coreModule) Stop(*Context) error    { return nil }
 func (*coreModule) Close(*Context) error   { return nil }
 
 // Invoke calls a local Method or Service, falling back to BUS Request if absent.
-func (rt *Runtime) Invoke(meta *Meta, name string, value Map) (Map, Res) {
+func (rt *process) Invoke(meta *Context, name string, value Map) (Map, Res) {
 	if _, ok := core.methods[name]; !ok {
 		if _, ok := core.services[name]; !ok {
 			return requestBus(meta, name, value)
@@ -158,39 +159,39 @@ func (rt *Runtime) Invoke(meta *Meta, name string, value Map) (Map, Res) {
 }
 
 // Execute calls a local Method only.
-func (rt *Runtime) Execute(meta *Meta, name string, value Map) (Map, Res) {
+func (rt *process) Execute(meta *Context, name string, value Map) (Map, Res) {
 	return rt.invoke(meta, name, value, true)
 }
 
-// Invoke calls a Method or Service on the default Runtime.
+// Invoke calls a Method or Service registered in the process.
 func Invoke(name string, values ...Map) (Map, Res) {
 	var value Map
 	if len(values) > 0 {
 		value = values[0]
 	}
-	return DefaultRuntime().Invoke(nil, name, value)
+	return proc().Invoke(nil, name, value)
 }
 
-// Execute calls a Method on the default Runtime.
+// Execute calls a Method registered in the process.
 func Execute(name string, values ...Map) (Map, Res) {
 	var value Map
 	if len(values) > 0 {
 		value = values[0]
 	}
-	return DefaultRuntime().Execute(nil, name, value)
+	return proc().Execute(nil, name, value)
 }
 
-func invokeRuntime(meta *Meta, name string, value Map, methodOnly bool) (Map, Res) {
-	rt := DefaultRuntime()
+func invokeRuntime(meta *Context, name string, value Map, methodOnly bool) (Map, Res) {
+	rt := proc()
 	if methodOnly {
 		return rt.invoke(meta, name, value, true)
 	}
 	return rt.Invoke(meta, name, value)
 }
 
-func (rt *Runtime) invoke(meta *Meta, name string, value Map, methodOnly bool, overrides ...Map) (Map, Res) {
+func (rt *process) invoke(meta *Context, name string, value Map, methodOnly bool, overrides ...Map) (Map, Res) {
 	if meta == nil {
-		meta = NewMeta()
+		meta = NewContext(context.Background())
 	}
 	if rt == nil || core == nil {
 		return nil, ResultOf(1, "runtime is not ready")
@@ -230,20 +231,20 @@ func (rt *Runtime) invoke(meta *Meta, name string, value Map, methodOnly bool, o
 
 // invokeLocalService bypasses Method lookup and BUS routing, including when a
 // Method and Service share the same registration name.
-func (rt *Runtime) invokeLocalService(meta *Meta, name string, value Map) (Map, Res, bool) {
+func (rt *process) invokeLocalService(meta *Context, name string, value Map) (Map, Res, bool) {
 	service, ok := core.services[name]
 	if !ok {
 		return nil, ErrorResult(fmt.Errorf("%w: %s", ErrBusNoService, name)), false
 	}
 	if meta == nil {
-		meta = NewMeta()
+		meta = NewContext(context.Background())
 	}
 	action := Method{Action: service.Action, Args: service.Args}
 	data, result := rt.invokeDefinition(meta, name, value, action, service.Settings, service.Data, service)
 	return data, result, true
 }
 
-func (rt *Runtime) invokeDefinition(meta *Meta, name string, value Map, action Method, settings Map, dataDefinition Vars, config any, overrides ...Map) (Map, Res) {
+func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, settings Map, dataDefinition Vars, config any, overrides ...Map) (Map, Res) {
 	settings = cloneConfigMap(settings)
 	for _, overlay := range overrides {
 		if overlay == nil {
@@ -257,15 +258,7 @@ func (rt *Runtime) invokeDefinition(meta *Meta, name string, value Map, action M
 		}
 	}
 
-	ctx := &Context{
-		Context:  meta.Context(),
-		Meta:     meta,
-		Name:     name,
-		Config:   config,
-		Settings: settings,
-		Value:    value,
-		Args:     value.Clone(),
-	}
+	ctx := meta.call(name, config, settings, value, value.Clone())
 	if len(action.Args) > 0 {
 		args, result := rt.Mapping(action.Args, value)
 		if result != nil && result.Fail() {

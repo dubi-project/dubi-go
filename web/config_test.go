@@ -27,20 +27,26 @@ func TestParseSingleHTTPConfig(t *testing.T) {
 		"port":    8080,
 		"setting": Map{"gzip": true},
 		"cross":   Map{"origins": []any{"https://example.com"}},
-		"sites": Map{
-			"www": Map{"domains": []any{"www.example.com"}},
-			"api": Map{"domains": []any{"api.example.com"}},
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Port != 8080 || len(config.Sites) != 2 || config.Settings["gzip"] != true {
+	if config.Port != 8080 || config.Settings["gzip"] != true || config.Cross == nil {
 		t.Fatalf("config = %#v", config)
 	}
-	server := defaultServerConfig(config)
-	if server.Port != 8080 || !reflect.DeepEqual(server.Sites["www"].Domains, []string{"www.example.com"}) {
-		t.Fatalf("default server = %#v", server)
+	if !reflect.DeepEqual(config.Options.TrustedProxies, []string{"127.0.0.1", "::1"}) {
+		t.Fatalf("default trusted proxies = %#v", config.Options.TrustedProxies)
+	}
+}
+
+func TestRemovedHTTPConfigIsRejected(t *testing.T) {
+	for _, key := range []string{"servers", "server", "sites", "site", "domains", "domain", "hosts", "tls"} {
+		if _, err := parseConfig(Map{key: Map{}}); err == nil || !strings.Contains(err.Error(), "web."+key) {
+			t.Fatalf("%s: err = %v", key, err)
+		}
+	}
+	if _, err := parseConfig(Map{"port": 70000}); err == nil {
+		t.Fatal("invalid port accepted")
 	}
 }
 
@@ -65,31 +71,6 @@ func TestHTTPConfigOnlyStartsWhenRequiredOrRegistered(t *testing.T) {
 	}
 }
 
-func TestParseMultipleHTTPServers(t *testing.T) {
-	config, err := parseConfig(Map{
-		"host": "0.0.0.0",
-		"servers": Map{
-			"a": Map{"port": 8081},
-			"b": Map{
-				"port": 8082,
-				"sites": Map{
-					"www": Map{"domains": []any{"www.example.com"}},
-					"api": Map{"domains": []any{"api.example.com"}},
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(config.Servers) != 2 || config.Servers["a"].Port != 8081 || len(config.Servers["b"].Sites) != 2 {
-		t.Fatalf("servers = %#v", config.Servers)
-	}
-	if err := validateServers(config.Servers); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestParseWebProductionOptions(t *testing.T) {
 	config, err := parseConfig(Map{
 		"options": Map{
@@ -103,40 +84,26 @@ func TestParseWebProductionOptions(t *testing.T) {
 			"compress":            true,
 			"trusted_proxies":     []any{"127.0.0.1", "10.0.0.0/8"},
 		},
-		"tls": Map{"cert": "server.crt", "key": "server.key"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := defaultServerConfig(config)
+	server := config
 	if server.Options.ReadTimeout != 2*time.Second || server.Options.ReadHeaderTimeout != 1500*time.Millisecond || server.Options.RequestTimeout != 3*time.Second || server.Options.ShutdownTimeout != 4*time.Second || server.Options.MaxBodyBytes != 2048 || server.Options.MaxConcurrency != 16 || !server.Options.Compress {
 		t.Fatalf("server options = %#v", server)
 	}
-	if server.TLS.Cert != "server.crt" || len(server.Options.TrustedProxies) != 2 {
+	if len(server.Options.TrustedProxies) != 2 {
 		t.Fatalf("server security options = %#v", server)
-	}
-	if err := validateServers(map[string]ServerConfig{"web": server}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestSingleAndMultipleHTTPFormsCannotMixSites(t *testing.T) {
-	if _, err := parseConfig(Map{
-		"sites":   Map{"www": Map{}},
-		"servers": Map{"api": Map{"port": 8080}},
-	}); err == nil {
-		t.Fatal("expected mixed single and multi site configuration error")
 	}
 }
 
 func TestCORSPreflightUsesServerPolicy(t *testing.T) {
-	server := newServerState(ServerConfig{
-		Name: "default",
+	server := newServerState(Config{
 		Cross: Map{
 			"origins":     []any{"https://app.example.com"},
 			"credentials": true,
 		},
-	}, map[string]struct{}{"default": {}})
+	}, nil)
 	request := httptest.NewRequest(stdhttp.MethodOptions, "http://127.0.0.1/", nil)
 	request.Header.Set("Origin", "https://app.example.com")
 	request.Header.Set("Access-Control-Request-Headers", "Content-Type")
@@ -161,11 +128,11 @@ func TestHTTPRuntimeServesStaticFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	if err := rt.Run(); err != nil {
+	dubi.Reset()
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
 	if err != nil {
 		t.Fatal(err)
@@ -205,20 +172,20 @@ func TestHTTPResponseHelpers(t *testing.T) {
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
 	state := dubi.Result(77, "test.created", "created")
-	rt := testRuntime()
-	rt.Register("html", Router{Uri: "/html", Action: func(ctx *Context) { ctx.HTML("<h1>ok</h1>") }})
-	rt.Register("redirect", Router{Uri: "/redirect", Action: func(ctx *Context) { ctx.Redirect("/html", 301) }})
-	rt.Register("binary", Router{Uri: "/binary", Action: func(ctx *Context) { ctx.Binary([]byte("bytes"), "bytes.bin") }})
-	rt.Register("stream", Router{Uri: "/stream", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("html", Router{Uri: "/html", Action: func(ctx *Context) { ctx.HTML("<h1>ok</h1>") }})
+	dubi.Register("redirect", Router{Uri: "/redirect", Action: func(ctx *Context) { ctx.Redirect("/html", 301) }})
+	dubi.Register("binary", Router{Uri: "/binary", Action: func(ctx *Context) { ctx.Binary([]byte("bytes"), "bytes.bin") }})
+	dubi.Register("stream", Router{Uri: "/stream", Action: func(ctx *Context) {
 		ctx.Stream(io.NopCloser(strings.NewReader("streamed")), -1)
 	}})
-	rt.Register("answer", Router{Uri: "/answer", Action: func(ctx *Context) {
+	dubi.Register("answer", Router{Uri: "/answer", Action: func(ctx *Context) {
 		ctx.Answer(state, Map{"ok": true})
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	client := &stdhttp.Client{CheckRedirect: func(*stdhttp.Request, []*stdhttp.Request) error { return stdhttp.ErrUseLastResponse }}
 	cases := []struct {
 		path, want, contentType string
@@ -267,14 +234,14 @@ func TestHTTPRuntimeServesRouterAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("index", Router{Uri: "/", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("index", Router{Uri: "/", Action: func(ctx *Context) {
 		ctx.JSON(Map{"ok": true})
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 
 	var response *stdhttp.Response
 	var err error
@@ -301,12 +268,12 @@ func TestHTTPMethodMismatchReturns405(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("create", Router{Method: stdhttp.MethodPost, Uri: "/items", Action: func(ctx *Context) { ctx.Text("created") }})
-	if err := rt.Run(); err != nil {
+	dubi.Reset()
+	dubi.Register("create", Router{Method: stdhttp.MethodPost, Uri: "/items", Action: func(ctx *Context) { ctx.Text("created") }})
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/items", port))
 	if err != nil {
 		t.Fatal(err)
@@ -325,12 +292,12 @@ func TestHTTPRequestBodyLimitReturns413(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("body", Router{Method: stdhttp.MethodPost, Uri: "/body", Action: func(ctx *Context) { ctx.Text("ok") }})
-	if err := rt.Run(); err != nil {
+	dubi.Reset()
+	dubi.Register("body", Router{Method: stdhttp.MethodPost, Uri: "/body", Action: func(ctx *Context) { ctx.Text("ok") }})
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	request, err := stdhttp.NewRequest(stdhttp.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/body", port), strings.NewReader(`{"value":"too-large"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -353,12 +320,12 @@ func TestHTTPPanicRecoveryAddsRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("panic", Router{Uri: "/panic", Action: func(*Context) { panic("boom") }})
-	if err := rt.Run(); err != nil {
+	dubi.Reset()
+	dubi.Register("panic", Router{Uri: "/panic", Action: func(*Context) { panic("boom") }})
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/panic", port))
 	if err != nil {
 		t.Fatal(err)
@@ -376,8 +343,8 @@ func TestHTTPMultipartUploadsAndNestedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("upload", Router{Method: stdhttp.MethodPost, Uri: "/upload", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("upload", Router{Method: stdhttp.MethodPost, Uri: "/upload", Action: func(ctx *Context) {
 		user, _ := ctx.Form["user"].(Map)
 		file, ok := ctx.Upload("avatar")
 		if !ok {
@@ -386,10 +353,10 @@ func TestHTTPMultipartUploadsAndNestedValues(t *testing.T) {
 		}
 		ctx.JSON(Map{"name": user["name"], "file": file.Filename})
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	_ = form.WriteField("user.name", "alice")
@@ -426,14 +393,14 @@ func TestHTTPTrustedProxyAndCompression(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("proxy", Router{Uri: "/proxy", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("proxy", Router{Uri: "/proxy", Action: func(ctx *Context) {
 		ctx.Text("a long response that should be compressed when the client supports gzip: " + ctx.ClientIP())
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	request, err := stdhttp.NewRequest(stdhttp.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/proxy", port), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -469,14 +436,14 @@ func TestHTTPContextParsesPathAndQueryValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("user", Router{Uri: "/users/{id}", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("user", Router{Uri: "/users/{id}", Action: func(ctx *Context) {
 		ctx.JSON(Map{"id": ctx.Params["id"], "page": ctx.Query["page"]})
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/users/u-1?page=2", port))
 	if err != nil {
 		t.Fatal(err)
@@ -498,17 +465,17 @@ func TestHTTPContextBuildsRouteURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("user.show", Router{Uri: "/users/{id}", Action: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("user.show", Router{Uri: "/users/{id}", Action: func(ctx *Context) {
 		ctx.JSON(Map{
 			"uri": ctx.RouteUri("user.show", Map{"{id}": "u-1", "page": 2}),
 			"url": ctx.RouteUrl("user.show", Map{"{id}": "u-1", "page": 2}),
 		})
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/users/u-1", port))
 	if err != nil {
 		t.Fatal(err)
@@ -534,8 +501,8 @@ func TestHTTPRouterMapsVarsAndJSONBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("create", Router{
+	dubi.Reset()
+	dubi.Register("create", Router{
 		Uri: "/users",
 		Args: Vars{
 			"name": {Type: "string", Required: true},
@@ -545,10 +512,10 @@ func TestHTTPRouterMapsVarsAndJSONBody(t *testing.T) {
 			ctx.JSON(Map{"name": ctx.Args["name"], "age": ctx.Args["age"]})
 		},
 	})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	request, err := stdhttp.NewRequest(stdhttp.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/users", port), bytes.NewBufferString(`{"name":"alice","age":"42"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -579,11 +546,11 @@ func TestHTTPRouteLoadingAndAnswerData(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("user.get", dubi.Method{Action: func(ctx *dubi.Context) Map {
+	dubi.Reset()
+	dubi.Register("user.get", dubi.Method{Action: func(ctx *dubi.Context) Map {
 		return Map{"id": ctx.Args["id"], "name": "alice"}
 	}})
-	rt.Register("user.show", Router{
+	dubi.Register("user.show", Router{
 		Uri: "/users/{id}",
 		Loading: Loading{
 			"user": {Invoke: "user.get", Required: true},
@@ -596,10 +563,10 @@ func TestHTTPRouteLoadingAndAnswerData(t *testing.T) {
 			ctx.Answer(dubi.OK, ctx.Locals["user"].(Map))
 		},
 	})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 
 	var response *stdhttp.Response
 	var err error
@@ -638,26 +605,26 @@ func TestHTTPFailuresUseFailedResultPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
+	dubi.Reset()
 	failed := Handler{Failed: func(ctx *Context) {
 		ctx.Answer(ctx.Result())
 	}}
-	rt.Register("errors", failed)
-	rt.Register("required", Router{
+	dubi.Register("errors", failed)
+	dubi.Register("required", Router{
 		Uri:  "/required",
 		Args: Vars{"name": {Type: "string", Required: true}},
 		Action: func(ctx *Context) {
 			ctx.Text("unexpected")
 		},
 	})
-	rt.Register("json", Router{
+	dubi.Register("json", Router{
 		Uri:  "/json",
 		Args: Vars{"name": {Type: "string", Required: true}},
 		Action: func(ctx *Context) {
 			ctx.Text("unexpected")
 		},
 	})
-	rt.Register("loading", Router{
+	dubi.Register("loading", Router{
 		Uri: "/loading",
 		Loading: Loading{
 			"user": {Invoke: "missing.user", Required: true},
@@ -666,10 +633,10 @@ func TestHTTPFailuresUseFailedResultPipeline(t *testing.T) {
 			ctx.Text("unexpected")
 		},
 	})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 
 	tests := []struct {
 		name       string
@@ -741,14 +708,14 @@ func TestHTTPNotFoundCarriesResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("errors", Handler{NotFound: func(ctx *Context) {
+	dubi.Reset()
+	dubi.Register("errors", Handler{NotFound: func(ctx *Context) {
 		ctx.Answer(ctx.Result())
 	}})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/missing", port))
 	if err != nil {
@@ -771,18 +738,20 @@ func TestHTTPNotFoundCarriesResult(t *testing.T) {
 func TestHTTPRuntimeSelectsSiteByHost(t *testing.T) {
 	port := freePort(t)
 	configPath := filepath.Join(t.TempDir(), "http-sites.json")
-	data := fmt.Sprintf(`{"web":{"port":%d,"sites":{"www":{"domains":["www.example.test"]},"api":{"domains":["api.example.test"]}}}}`, port)
+	data := fmt.Sprintf(`{"web":{"port":%d}}`, port)
 	if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("www.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("www") }})
-	rt.Register("api.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("api") }})
-	if err := rt.Run(); err != nil {
+	dubi.Reset()
+	dubi.Register("www", Site{})
+	dubi.Register("api", Site{})
+	dubi.Register("www.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("www") }})
+	dubi.Register("api.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("api") }})
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	for host, want := range map[string]string{"www.example.test": "www", "api.example.test": "api"} {
 		request := httptest.NewRequest(stdhttp.MethodGet, "/", nil)
 		request.URL.Scheme = "http"
@@ -823,23 +792,24 @@ func TestHTTPRuntimeSelectsSiteByHost(t *testing.T) {
 func TestHTTPContextMergesWebSiteAndRouterSettings(t *testing.T) {
 	port := freePort(t)
 	configPath := filepath.Join(t.TempDir(), "web-settings.json")
-	data := fmt.Sprintf(`{"web":{"port":%d,"settings":{"web":true,"shared":"web"},"sites":{"www":{"domains":["www.settings.test"],"setting":{"site":true,"shared":"site"}}}}}`, port)
+	data := fmt.Sprintf(`{"web":{"port":%d,"settings":{"web":true,"shared":"web"}}}`, port)
 	if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("www.index", Router{
+	dubi.Reset()
+	dubi.Register("www", Site{Settings: Map{"site": true, "shared": "site"}})
+	dubi.Register("www.index", Router{
 		Uri:      "/",
 		Settings: Map{"router": true, "shared": "router"},
 		Action: func(ctx *Context) {
 			ctx.JSON(ctx.Settings)
 		},
 	})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 
 	request := httptest.NewRequest(stdhttp.MethodGet, "/", nil)
 	request.URL.Scheme = "http"
@@ -860,38 +830,6 @@ func TestHTTPContextMergesWebSiteAndRouterSettings(t *testing.T) {
 	}
 }
 
-func TestHTTPRuntimeServesMultipleServers(t *testing.T) {
-	firstPort := freePort(t)
-	secondPort := freePort(t)
-	configPath := filepath.Join(t.TempDir(), "http-servers.json")
-	data := fmt.Sprintf(`{"web":{"servers":{"a":{"port":%d},"b":{"port":%d}}}}`, firstPort, secondPort)
-	if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DUBI_CONFIG", configPath)
-	rt := testRuntime()
-	rt.Register("a.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("a") }})
-	rt.Register("b.index", Router{Uri: "/", Action: func(ctx *Context) { ctx.Text("b") }})
-	if err := rt.Run(); err != nil {
-		t.Fatal(err)
-	}
-	defer rt.End()
-	for port, want := range map[int]string{firstPort: "a", secondPort: "b"} {
-		response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, readErr := io.ReadAll(response.Body)
-		response.Body.Close()
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		if response.StatusCode != stdhttp.StatusOK || string(body) != want {
-			t.Fatalf("port %d response = %d %q, want 200 %q", port, response.StatusCode, body, want)
-		}
-	}
-}
-
 func TestHTTPFilterAndHandlerChains(t *testing.T) {
 	port := freePort(t)
 	configPath := filepath.Join(t.TempDir(), "http-chain.json")
@@ -901,15 +839,15 @@ func TestHTTPFilterAndHandlerChains(t *testing.T) {
 	t.Setenv("DUBI_CONFIG", configPath)
 	steps := make([]string, 0, 4)
 	actionSteps := make([]string, 0, 3)
-	rt := testRuntime()
-	rt.Register("access", Filter{
+	dubi.Reset()
+	dubi.Register("access", Filter{
 		Serve: func(ctx *Context) {
 			steps = append(steps, "before")
 			ctx.Next()
 			steps = append(steps, "after")
 		},
 	})
-	rt.Register("errors", Handler{
+	dubi.Register("errors", Handler{
 		Error: func(ctx *Context) {
 			ctx.JSON(Map{"handled": true}, 500)
 		},
@@ -917,17 +855,17 @@ func TestHTTPFilterAndHandlerChains(t *testing.T) {
 			ctx.JSON(Map{"signed": false}, 401)
 		},
 	})
-	rt.Register("ok", Router{Uri: "/ok", Action: func(ctx *Context) {
+	dubi.Register("ok", Router{Uri: "/ok", Action: func(ctx *Context) {
 		steps = append(steps, "action")
 		ctx.Text("ok")
 	}})
-	rt.Register("fail", Router{Uri: "/fail", Action: func(ctx *Context) {
+	dubi.Register("fail", Router{Uri: "/fail", Action: func(ctx *Context) {
 		ctx.Error(dubi.ErrorResult(errors.New("failed")))
 	}})
-	rt.Register("unsigned", Router{Uri: "/unsigned", Action: func(ctx *Context) {
+	dubi.Register("unsigned", Router{Uri: "/unsigned", Action: func(ctx *Context) {
 		ctx.Unsigned(dubi.ErrorResult(errors.New("signature required")))
 	}})
-	rt.Register("actions", Router{
+	dubi.Register("actions", Router{
 		Uri: "/actions",
 		Actions: []func(*Context){func(ctx *Context) {
 			actionSteps = append(actionSteps, "before")
@@ -939,10 +877,10 @@ func TestHTTPFilterAndHandlerChains(t *testing.T) {
 			ctx.Text("actions")
 		},
 	})
-	if err := rt.Run(); err != nil {
+	if err := dubi.Launch(); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	response, err := stdhttp.Get(fmt.Sprintf("http://127.0.0.1:%d/ok", port))
 	if err != nil {
 		t.Fatal(err)

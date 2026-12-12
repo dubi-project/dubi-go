@@ -24,9 +24,9 @@ func TestStartupLogReportsEffectiveIdentityAndProfileSelection(t *testing.T) {
 	output := captureStartupLog(t)
 	rt := testRuntime(withTenant("example"), WithRole("api"), WithProfile("web"), WithNode("worker-1"))
 	t.Cleanup(Reset)
-	rt.Register("web", Profile{Include: []string{"core:method:*"}})
-	rt.Register("user.get", Method{Action: func(*Context) Map { return Map{} }})
-	rt.Register("excluded", "not selected by profile")
+	Register("web", Profile{Include: []string{"core:method:*"}})
+	Register("user.get", Method{Action: func(*Context) Map { return Map{} }})
+	Register("excluded", "not selected by profile")
 	if err := rt.Run(); err != nil {
 		t.Fatal(err)
 	}

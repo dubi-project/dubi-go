@@ -36,12 +36,12 @@ func (m *testModule) Config(Map) error {
 	return nil
 }
 func (m *testModule) Setup(ctx *Context) error {
-	m.metaGood = ctx != nil && ctx.Meta != nil && ctx.Meta.Context() != nil
+	m.metaGood = ctx != nil && ctx.request != nil
 	if m.mutateContext && ctx != nil {
 		ctx.Name = "mutated-by-test-module"
 	}
 	if m.setupReentrant {
-		m.reentrantError = DefaultRuntime().Open(context.Background())
+		m.reentrantError = proc().Open(context.Background())
 	}
 	m.state = append(m.state, "setup")
 	return nil
@@ -106,19 +106,19 @@ func init() {
 }
 
 // withTenant stands in for the Tenant a connection learns from its Token.
-func withTenant(tenant string) RuntimeOption {
-	return func(rt *Runtime) { rt.identity.Tenant = tenant }
+func withTenant(tenant string) Option {
+	return func(rt *process) { rt.identity.Tenant = tenant }
 }
 
-func testRuntime(options ...RuntimeOption) *Runtime {
+func testRuntime(options ...Option) *process {
 	Reset()
 	Configure(options...)
-	return DefaultRuntime()
+	return proc()
 }
 
 func TestRuntimeLoadsAllAndRunsLifecycle(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("user.get", struct{}{})
+	Register("user.get", struct{}{})
 	ctx := context.Background()
 	if err := rt.Setup(ctx); err != nil {
 		t.Fatal(err)
@@ -145,10 +145,10 @@ func TestRuntimeLoadsAllAndRunsLifecycle(t *testing.T) {
 
 func TestRuntimeIsProcessSingleton(t *testing.T) {
 	Reset()
-	first := DefaultRuntime()
-	second := DefaultRuntime()
-	if first != second || first != DefaultRuntime() {
-		t.Fatalf("runtime handles are not process singleton: first=%p second=%p default=%p", first, second, DefaultRuntime())
+	first := proc()
+	second := proc()
+	if first != second || first != proc() {
+		t.Fatalf("runtime handles are not process singleton: first=%p second=%p default=%p", first, second, proc())
 	}
 }
 
@@ -207,15 +207,15 @@ func TestSetupFreezesProcessRegistry(t *testing.T) {
 
 func TestRuntimeProfileAndRegistry(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("api", Profile{Include: []string{"user.*", "http.*"}, Exclude: []string{"user.internal.*"}})
-	rt.Register("user.get", "global")
-	rt.Register("user.internal.debug", "excluded")
-	rt.Register("worker.run", "excluded")
-	rt.Register("http.index", struct{}{})
+	Register("api", Profile{Include: []string{"user.*", "http.*"}, Exclude: []string{"user.internal.*"}})
+	Register("user.get", "global")
+	Register("user.internal.debug", "excluded")
+	Register("worker.run", "excluded")
+	Register("http.index", struct{}{})
 	identity := rt.identity
 	identity.Profile = "api"
 	rt.identity = identity
-	rt.Register("user.get", "local")
+	Register("user.get", "local")
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +230,9 @@ func TestRuntimeProfileAndRegistry(t *testing.T) {
 
 func TestRuntimeDispatchesRegistrationsToMountedModules(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("http.index", struct{}{})
-	rt.Register("http.filter", struct{}{})
-	rt.Register("user.get", struct{}{})
+	Register("http.index", struct{}{})
+	Register("http.filter", struct{}{})
+	Register("user.get", struct{}{})
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -243,9 +243,9 @@ func TestRuntimeDispatchesRegistrationsToMountedModules(t *testing.T) {
 
 func TestProfileMatchesComponentScope(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("api", Profile{Include: []string{"web:router:*"}})
-	rt.Register("index", scopedRouter{})
-	rt.Register("debug", struct{}{})
+	Register("api", Profile{Include: []string{"web:router:*"}})
+	Register("index", scopedRouter{})
+	Register("debug", struct{}{})
 	rt.identity.Profile = "api"
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ func main() {
 	finished := make(chan string, 5)
 	dubi.Register("user.created", dubi.Notification{Name: "User created", Args: Vars{"id": {Type: "string", Required: true}}})
 	dubi.Register("user.get", dubi.Service{Action: func(ctx *dubi.Context) Map {
-		return Map{"id": ctx.Value["id"], "name": "Ada"}
+		return Map{"id": ctx.Input["id"], "name": "Ada"}
 	}})
 	for name, group := range map[string]string{"mail.welcome": "mail", "account.initialize": "account"} {
 		dubi.Register(name, dubi.Service{Listen: "user.created", Group: group, Action: func(ctx *dubi.Context) {
@@ -28,12 +28,11 @@ func main() {
 		return dubi.OK
 	}})
 
-	// Use the nonblocking process handle so this demonstration exits by itself.
-	rt := dubi.DefaultRuntime()
-	if err := rt.Run(""); err != nil {
+	// Launch does not block, so this demonstration exits by itself.
+	if err := dubi.Launch(); err != nil {
 		log.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	data, result := dubi.Request("user.get", Map{"id": "42"})
 	log.Printf("Request: data=%v result=%v", data, result)
 	for _, call := range []func(string, ...Map) error{dubi.Broadcast, dubi.Dispatch} {

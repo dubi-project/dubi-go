@@ -10,15 +10,15 @@ import (
 )
 
 func TestContextRequestCallsBusAlongsideNativeHTTP(t *testing.T) {
-	rt := testRuntime()
-	rt.Register("echo", dubi.Service{Action: func(ctx *dubi.Context) Map {
-		return Map{"value": ctx.Value["value"], "id": ctx.Id()}
+	dubi.Reset()
+	dubi.Register("echo", dubi.Service{Action: func(ctx *dubi.Context) Map {
+		return Map{"value": ctx.Input["value"], "id": ctx.Id()}
 	}})
 	// With no Web routes or configuration, starting BUS opens no HTTP listener.
-	if err := rt.Run(""); err != nil {
+	if err := dubi.Launch(""); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.End()
+	defer dubi.End()
 	request := httptest.NewRequest("GET", "/?value=hello", nil)
 	response := httptest.NewRecorder()
 	ctx := acquireContext(response, request)

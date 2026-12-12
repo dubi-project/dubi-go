@@ -1,6 +1,7 @@
 package dubi
 
 import (
+	"context"
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -57,7 +58,7 @@ func TestResultGroupRegistersStatusAndLanguage(t *testing.T) {
 	if code := StatusCode(res.Status()); code != 3100 {
 		t.Fatalf("registered code = %d", code)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	meta.Language("en")
 	if text := meta.String(res.Status(), "email"); text != "Invalid argument: email" {
 		t.Fatalf("localized text = %q", text)

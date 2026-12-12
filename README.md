@@ -29,9 +29,14 @@ API CA until Tokens carry its fingerprint.
 
 ## Capabilities on ctx
 
-Every Method, Service and Web context embeds `Meta`, so capabilities are used
-from ctx; outside the framework, `dubi.NewMeta()` gives one. Calls carry the
-Meta's context, deadline and request identity.
+`dubi.Context` is the request context: request ID, trace, caller Token,
+language, and every capability. Method and Service actions receive one, and
+`web.Context` embeds it; outside the framework, `dubi.NewContext(parent)` starts
+one. It implements `context.Context`, so ctx goes straight into any Go API, and
+its deadline and cancellation reach every DUBI call.
+
+In an action, `ctx.Input` is the raw input and `ctx.Args` the input after the
+Method's `Args` definition.
 
 ```go
 cache := ctx.Cache()            // the Tenant's default Cachebase
@@ -90,7 +95,7 @@ Registry entries and Profile selection. `dubi.Notifications()` returns detached
 definitions for documentation. Definitions may be replaced even after startup;
 `Reset` clears them. `Invoke` remains local-first with BUS Request fallback.
 
-The built-in memory BUS implements all five calls on both `dubi` and `Meta`.
+The built-in memory BUS implements all five calls on both `dubi` and `dubi.Context`.
 A mounted module implementing `BusHook` takes over delivery; Notify registration
 and argument checks remain in the main package. See the [BUS documentation](docs/bus.md)
 and [runnable example](examples/bus). The memory queue is not persistent.

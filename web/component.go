@@ -35,6 +35,34 @@ type Router struct {
 
 func (Router) Scope() string { return "web:router" }
 
+// Site is one website served by the process. It is registered under its name:
+//
+//	dubi.Register("admin", web.Site{})
+//	dubi.Register("admin.index", web.Router{Uri: "/"})
+//
+// Routes, filters and handlers named "<site>.<name>" belong to the Site;
+// "*.<name>" belongs to every Site. Without any registered Site the process
+// serves one default site for every host.
+//
+// Hosts are not configured: the reverse proxy in front decides which hosts
+// reach the process. A request selects the Site named by the first label of
+// its host that equals a Site name or alias, so admin.example.com and
+// admin.example.com.cn both select "admin". A host naming no Site, such as
+// example.com or an IP address, selects the Default Site, or gets 404 when
+// there is none. When the process loads only one Site, that Site is the
+// default: a profile can run "admin" alone on its own port.
+type Site struct {
+	Name     string
+	Desc     string
+	Default  bool
+	Aliases  []string
+	Static   string
+	Settings Map
+	Cross    Map
+}
+
+func (Site) Scope() string { return "web:site" }
+
 // Routing contains method-specific overrides for one Router. Its keys are
 // HTTP methods such as GET, POST, and DELETE.
 type Routing map[string]Router

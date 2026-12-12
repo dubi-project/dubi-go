@@ -27,8 +27,8 @@ func TestNotifyRetriesSelectedServicesWithoutRepublishing(t *testing.T) {
 	} {
 		Register(name, Service{Listen: "created", Group: group, Retry: []time.Duration{time.Millisecond, time.Millisecond}, Action: func(ctx *Context) Res {
 			<-gate
-			seen <- attempt{ctx.Name, ctx.Id(), ctx.Attempt(), fmt.Sprint(ctx.Value["id"])}
-			ctx.Value["id"] = "mutated by service"
+			seen <- attempt{ctx.Name, ctx.Id(), ctx.Attempt(), fmt.Sprint(ctx.Input["id"])}
+			ctx.Input["id"] = "mutated by service"
 			switch ctx.Name {
 			case "mail.a":
 				if ctx.Attempt() < 3 {
@@ -46,7 +46,7 @@ func TestNotifyRetriesSelectedServicesWithoutRepublishing(t *testing.T) {
 	}
 	startTestBus(t, rt)
 	ctx, cancel := context.WithCancel(context.Background())
-	meta := NewMeta().WithContext(ctx)
+	meta := NewContext(ctx)
 	value := Map{"id": "42"}
 	if err := meta.Notify("created", value); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestNotificationCatalogBypassesRegistryAndProfile(t *testing.T) {
 	}}
 	Scope("user").Register("created", definition)
 	NewRegistry().Register("independent", Notification{})
-	rt.Register("none", Profile{Exclude: []string{"*"}})
+	Register("none", Profile{Exclude: []string{"*"}})
 	startTestBus(t, rt, "none")
 	if len(rt.Entries()) != 0 || len(rt.AllEntries()) != 0 {
 		t.Fatal("Notification leaked into runtime entries")
@@ -184,8 +184,8 @@ func TestNotifyGroupsListenersAndValidatesBeforeDelivery(t *testing.T) {
 			Retry: []time.Duration{0, 0},
 			Args:  Vars{"id": {Type: "string", Required: true}},
 			Action: func(ctx *Context) Res {
-				seen <- observation{ctx.Name, ctx.Value.Clone(), ctx.Args.Clone()}
-				ctx.Value["source"] = "changed"
+				seen <- observation{ctx.Name, ctx.Input.Clone(), ctx.Args.Clone()}
+				ctx.Input["source"] = "changed"
 				return Fail // An ordinary failure is terminal even with Retry delays.
 			},
 		})
@@ -195,7 +195,7 @@ func TestNotifyGroupsListenersAndValidatesBeforeDelivery(t *testing.T) {
 	if !reflect.DeepEqual(core.services["mail.a"].Listens, []string{"created", "other"}) {
 		t.Fatalf("merged listeners = %v", core.services["mail.a"].Listens)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	meta.Result(Fail)
 	if err := meta.Notify("created"); err == nil {
 		t.Fatal("missing required argument accepted")

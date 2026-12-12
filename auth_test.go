@@ -46,7 +46,7 @@ func TestAuthMetaUsesProcessAndTracksIdentity(t *testing.T) {
 	}
 	defer rt.Close(context.Background())
 
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	raw := meta.Auth(Map{"id": "u-2"})
 	if raw == "" || !meta.Signed() || !meta.Authed() || meta.Kind() != "" {
 		t.Fatalf("meta auth state: token=%q signed=%v authed=%v kind=%q", raw, meta.Signed(), meta.Authed(), meta.Kind())

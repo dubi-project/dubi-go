@@ -9,7 +9,7 @@ import (
 
 func TestMappingUsesRuntimeTypesAndAliases(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("positive", Type{
+	Register("positive", Type{
 		Valid: func(value Any, _ Var) bool {
 			switch n := value.(type) {
 			case int:
@@ -201,7 +201,7 @@ func TestMappingIsDeterministicAndPreservesOptionalNil(t *testing.T) {
 
 func TestRuntimeLanguageSelection(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("zh-CN", Language{
+	Register("zh-CN", Language{
 		Accepts: []string{"zh", "zh-CN"},
 		Strings: Map{"hello_world": "你好，%s"},
 	})
@@ -215,7 +215,7 @@ func TestRuntimeLanguageSelection(t *testing.T) {
 	if got := rt.String("zh-CN", "hello.world", "Dubi"); got != "你好，Dubi" {
 		t.Fatalf("translation = %q", got)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	meta.Language("zh-CN")
 	if got := meta.String("hello.world", "Dubi"); got != "你好，Dubi" {
 		t.Fatalf("meta translation = %q", got)

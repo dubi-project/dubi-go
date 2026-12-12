@@ -14,22 +14,22 @@ import (
 )
 
 func TestExecuteFiltersRunAfterRoutePreparation(t *testing.T) {
-	rt := testRuntime()
+	dubi.Reset()
 	t.Cleanup(dubi.Reset)
 	var order []string
-	rt.Register("load", dubi.Method{Action: func(ctx *dubi.Context) Map {
+	dubi.Register("load", dubi.Method{Action: func(ctx *dubi.Context) Map {
 		order = append(order, "loading")
 		return Map{"id": ctx.Args["id"]}
 	}})
-	if err := rt.Setup(context.Background()); err != nil {
+	if err := dubi.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close(context.Background())
-	token, err := rt.SignToken(dubi.Token{Auth: true, Kind: "staff", Payload: Map{"staff_id": "s1"}})
+	defer dubi.Close(context.Background())
+	token, err := dubi.SignToken(dubi.Token{Auth: true, Kind: "staff", Payload: Map{"staff_id": "s1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newServerState(ServerConfig{Name: defaultServerName, Settings: Map{"server": true}}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{Settings: Map{"server": true}}, nil)
 	err = server.register(map[string]Router{
 		"detail": {
 			Method: http.MethodGet, Uri: "/items/{id}", Name: "Item detail", Auth: true, Kind: "staff",
@@ -125,13 +125,13 @@ func TestExecuteFiltersRunAfterRoutePreparation(t *testing.T) {
 }
 
 func TestExecuteFiltersSkipUnpreparedRoutes(t *testing.T) {
-	rt := testRuntime()
+	dubi.Reset()
 	t.Cleanup(dubi.Reset)
-	if err := rt.Setup(context.Background()); err != nil {
+	if err := dubi.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close(context.Background())
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	defer dubi.Close(context.Background())
+	server := newServerState(Config{}, nil)
 	executed, actions := 0, 0
 	action := func(ctx *Context) { actions++; ctx.Text("unexpected") }
 	if err := server.register(map[string]Router{
@@ -171,7 +171,7 @@ func TestExecuteFiltersSkipUnpreparedRoutes(t *testing.T) {
 }
 
 func TestExecuteFilterCanStopAction(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{"private": {
 		Uri: "/private", Action: func(*Context) { t.Error("action ran after Execute denied the request") },
 	}}, map[string]Filter{"deny": {Execute: func(ctx *Context) { ctx.Denied() }}}, nil); err != nil {
@@ -185,7 +185,7 @@ func TestExecuteFilterCanStopAction(t *testing.T) {
 }
 
 func TestRequestFilterRunsBeforeParsingAndUsesRouteOutcome(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	responses := 0
 	if err := server.register(map[string]Router{"blocked": {
 		Uri: "/blocked", Name: "Blocked route",
@@ -219,7 +219,7 @@ func TestRequestFilterRunsBeforeParsingAndUsesRouteOutcome(t *testing.T) {
 }
 
 func TestServeFilterRunsBeforeCORSPreflight(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName, Cross: Map{"allow": true}}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{Cross: Map{"allow": true}}, nil)
 	served, responded := 0, 0
 	if err := server.register(nil, map[string]Filter{"all": {
 		Serve:    func(ctx *Context) { served++; ctx.Next() },

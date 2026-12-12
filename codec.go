@@ -80,15 +80,15 @@ func (*codecModule) Start(*Context) error  { return nil }
 func (*codecModule) Stop(*Context) error   { return nil }
 func (*codecModule) Close(*Context) error  { return nil }
 
-func (rt *Runtime) Encode(name string, value base.Any) (base.Any, error) {
+func (rt *process) Encode(name string, value base.Any) (base.Any, error) {
 	return rt.codecModule().encode(name, value)
 }
 
-func (rt *Runtime) Decode(name string, data base.Any, target base.Any) (base.Any, error) {
+func (rt *process) Decode(name string, data base.Any, target base.Any) (base.Any, error) {
 	return rt.codecModule().decode(name, data, target)
 }
 
-func (rt *Runtime) Marshal(name string, value base.Any) ([]byte, error) {
+func (rt *process) Marshal(name string, value base.Any) ([]byte, error) {
 	encoded, err := rt.Encode(name, value)
 	if err != nil {
 		return nil, err
@@ -99,25 +99,25 @@ func (rt *Runtime) Marshal(name string, value base.Any) ([]byte, error) {
 	return nil, fmt.Errorf("dubi: codec %q returned %T, want []byte", name, encoded)
 }
 
-func (rt *Runtime) Unmarshal(name string, data []byte, target base.Any) error {
+func (rt *process) Unmarshal(name string, data []byte, target base.Any) error {
 	_, err := rt.Decode(name, data, target)
 	return err
 }
 
 func Encode(name string, value base.Any) (base.Any, error) {
-	return DefaultRuntime().Encode(name, value)
+	return proc().Encode(name, value)
 }
 
 func Decode(name string, data base.Any, target base.Any) (base.Any, error) {
-	return DefaultRuntime().Decode(name, data, target)
+	return proc().Decode(name, data, target)
 }
 
 func Marshal(name string, value base.Any) ([]byte, error) {
-	return DefaultRuntime().Marshal(name, value)
+	return proc().Marshal(name, value)
 }
 
 func Unmarshal(name string, data []byte, target base.Any) error {
-	return DefaultRuntime().Unmarshal(name, data, target)
+	return proc().Unmarshal(name, data, target)
 }
 
 func (c *codecModule) encode(name string, value base.Any) (base.Any, error) {
@@ -136,11 +136,11 @@ func (c *codecModule) decode(name string, data base.Any, target base.Any) (base.
 	return codec.Decode(data, target)
 }
 
-func (rt *Runtime) codecModule() *codecModule {
+func (rt *process) codecModule() *codecModule {
 	return codec
 }
 
-func codecForRuntime(*Runtime) *codecModule { return codec }
+func codecForRuntime(*process) *codecModule { return codec }
 
 func builtinCodecs() map[string]Codec {
 	jsonCodec := Codec{

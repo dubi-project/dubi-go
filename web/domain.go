@@ -5,115 +5,95 @@ import (
 	"net"
 	"sort"
 	"strings"
-
-	. "github.com/dubi-project/dubi-go/base"
 )
 
-// configuredDomains distinguishes an omitted field (inherit) from an empty
-// field (use automatic matching). Invalid values must not become unrestricted.
-func configuredDomains(section Map, names ...string) ([]string, bool, error) {
+// siteHosts maps host labels to registered Sites. Hosts are never configured:
+// the reverse proxy decides which hosts reach the process, and each request
+// is mapped by its own labels.
+type siteHosts struct {
+	labels     map[string]string // lower-case name or alias -> Site name
+	fallback   string            // the Default Site, when one is registered
+	single     bool              // no Site registered: one site serves every host
+	hasDefault bool
+}
+
+func compileSiteHosts(sites map[string]Site) (siteHosts, error) {
+	if len(sites) == 0 {
+		return siteHosts{single: true}, nil
+	}
+	hosts := siteHosts{labels: make(map[string]string)}
+	add := func(label, site string) error {
+		label = strings.ToLower(strings.TrimSpace(label))
+		if label == "" {
+			return nil
+		}
+		if strings.ContainsAny(label, ".:*/ ") {
+			return fmt.Errorf("web site %q: %q is not a host label", site, label)
+		}
+		if previous, exists := hosts.labels[label]; exists && previous != site {
+			return fmt.Errorf("web sites %q and %q both answer to %q", previous, site, label)
+		}
+		hosts.labels[label] = site
+		return nil
+	}
+	names := make([]string, 0, len(sites))
+	for name := range sites {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	for _, name := range names {
-		value, present := section[name]
-		if !present {
-			continue
+		site := sites[name]
+		if err := add(name, name); err != nil {
+			return siteHosts{}, err
 		}
-		switch item := value.(type) {
-		case nil:
-			return nil, true, nil
-		case string:
-			return stringList(item), true, nil
-		case []string:
-			return cleanStrings(item), true, nil
-		case []any:
-			values := make([]string, 0, len(item))
-			for _, value := range item {
-				text, ok := value.(string)
-				if !ok {
-					return nil, true, fmt.Errorf("%s must contain only strings", name)
-				}
-				values = append(values, text)
+		for _, alias := range site.Aliases {
+			if err := add(alias, name); err != nil {
+				return siteHosts{}, err
 			}
-			return cleanStrings(values), true, nil
-		default:
-			return nil, true, fmt.Errorf("%s must be a string or a list of strings", name)
+		}
+		if site.Default {
+			if hosts.hasDefault {
+				return siteHosts{}, fmt.Errorf("web sites %q and %q are both Default", hosts.fallback, name)
+			}
+			hosts.fallback, hosts.hasDefault = name, true
 		}
 	}
-	return nil, false, nil
+	// A process that loads one Site (for example a profile that runs only
+	// "admin" on its own port) serves it for every host.
+	if !hosts.hasDefault && len(names) == 1 {
+		hosts.fallback, hosts.hasDefault = names[0], true
+	}
+	return hosts, nil
 }
 
-// effectiveSiteDomains supplies the same domain defaults to dispatch and URL
-// generation. Explicit site domains override server domain defaults.
-func effectiveSiteDomains(config ServerConfig, name string, site SiteConfig) ([]string, bool) {
-	domains := append([]string(nil), site.Domains...)
-	automatic := false
-	if len(domains) == 0 {
-		automatic = len(config.Domains) == 0
-		for _, domain := range config.Domains {
-			domain = strings.TrimSpace(domain)
-			if domain == "*" {
-				automatic = true
-				continue
-			}
-			if domain == "" {
-				continue
-			}
-			// A wildcard server domain still identifies the base domain.
-			domain = strings.TrimPrefix(domain, "*.")
-			domains = append(domains, strings.ToLower(name)+"."+domain)
+// match returns the Site for a request host and the index of the host label
+// that selected it, or -1 when the Default Site answered.
+func (h siteHosts) match(rawHost string) (site string, label int, ok bool) {
+	if h.single {
+		return "", -1, true
+	}
+	labels := hostLabels(rawHost)
+	for index, value := range labels {
+		if name, exists := h.labels[value]; exists {
+			return name, index, true
 		}
 	}
-	return append(domains, site.Aliases...), automatic
+	return h.fallback, -1, h.hasDefault
 }
 
-func compileSiteHosts(config ServerConfig) (map[string]string, []siteHostPattern, map[string]string) {
-	exact := make(map[string]string)
-	wildcards := make([]siteHostPattern, 0)
-	automatic := make(map[string]string)
-	add := func(name string, candidates []string) {
-		for _, candidate := range candidates {
-			candidate = normalizeHostPattern(candidate)
-			if candidate == "" {
-				continue
-			}
-			if candidate == "*" {
-				wildcards = append(wildcards, siteHostPattern{site: name})
-				continue
-			}
-			if strings.HasPrefix(candidate, "*.") {
-				wildcards = append(wildcards, siteHostPattern{suffix: candidate[1:], site: name})
-				continue
-			}
-			exact[candidate] = name
-		}
+// hostLabels splits a request host into lower-case labels. IP addresses have
+// no labels: their numbers never name a Site.
+func hostLabels(rawHost string) []string {
+	host := normalizeHost(rawHost)
+	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return nil
 	}
-	if len(config.Sites) == 0 {
-		add("", config.Domains)
-	} else {
-		for _, name := range sortedKeys(config.Sites) {
-			domains, infer := effectiveSiteDomains(config, name, config.Sites[name])
-			add(name, domains)
-			if infer {
-				automatic[strings.ToLower(name)] = name
-			}
-		}
-	}
-	sort.SliceStable(wildcards, func(left, right int) bool {
-		if len(wildcards[left].suffix) != len(wildcards[right].suffix) {
-			return len(wildcards[left].suffix) > len(wildcards[right].suffix)
-		}
-		return wildcards[left].site < wildcards[right].site
-	})
-	return exact, wildcards, automatic
+	return strings.Split(host, ".")
 }
 
-func normalizeHostPattern(raw string) string {
+// normalizeHost removes the port and the trailing dot and lower-cases.
+func normalizeHost(raw string) string {
 	host := strings.ToLower(strings.TrimSpace(raw))
-	if host == "" || host == "*" {
-		return host
-	}
-	if strings.HasPrefix(host, "*.") {
-		return "*." + strings.TrimSuffix(strings.TrimSpace(host[2:]), ".")
-	}
 	if parsed, _, err := net.SplitHostPort(host); err == nil {
 		host = parsed
 	}
@@ -121,30 +101,6 @@ func normalizeHostPattern(raw string) string {
 }
 
 func (s *serverState) siteForHost(rawHost string) (string, bool) {
-	if len(s.config.Sites) == 0 && len(s.config.Domains) == 0 {
-		return "", true
-	}
-	host := normalizeHostPattern(rawHost)
-	if site, ok := s.exactSites[host]; ok {
-		return site, true
-	}
-	for _, pattern := range s.wildcardSites {
-		if pattern.suffix != "" && strings.HasSuffix(host, pattern.suffix) {
-			return pattern.site, true
-		}
-	}
-	// Only sites without explicit domains can use automatic subdomain routing.
-	// IP addresses are never split into numeric site names.
-	if net.ParseIP(strings.Trim(host, "[]")) == nil {
-		label, _, _ := strings.Cut(host, ".")
-		if site, ok := s.automaticSites[label]; ok {
-			return site, true
-		}
-	}
-	for _, pattern := range s.wildcardSites {
-		if pattern.suffix == "" {
-			return pattern.site, true
-		}
-	}
-	return "", false
+	site, _, ok := s.hosts.match(rawHost)
+	return site, ok
 }

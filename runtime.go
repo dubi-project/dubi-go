@@ -33,21 +33,11 @@ type Module interface {
 	Close(*Context) error
 }
 
-// RuntimeOption is retained as a compatibility hook for code that builds the
-// process runtime before Run. There is only one effective Runtime per process.
-type RuntimeOption func(*Runtime)
+// Option sets a process-level value in code instead of a flag or the
+// environment. Pass options to Configure before Run.
+type Option func(*process)
 
-type Context struct {
-	context.Context
-	*Meta
-	Name     string
-	Config   any
-	Settings Map
-	Value    Map
-	Args     Map
-}
-
-type Runtime struct {
+type process struct {
 	mu           sync.Mutex
 	identity     Identity
 	nodeSet      bool
@@ -63,9 +53,9 @@ type Runtime struct {
 	startupAt    time.Time
 }
 
-func newRuntime() *Runtime {
+func newProcess() *process {
 	identity := defaultIdentity()
-	rt := &Runtime{
+	rt := &process{
 		config:     Map{},
 		identity:   identity,
 		bootstrap:  defaultBootstrap(),
@@ -75,8 +65,8 @@ func newRuntime() *Runtime {
 	return rt
 }
 
-// resetRuntime resets the process singleton for Reset and embedded test hosts.
-func resetRuntime(rt *Runtime) {
+// resetProcess resets the process singleton for Reset and embedded test hosts.
+func resetProcess(rt *process) {
 	if rt == nil {
 		return
 	}
@@ -107,7 +97,7 @@ func resetRuntime(rt *Runtime) {
 	notifications.Lock()
 	notifications.items = nil
 	notifications.Unlock()
-	fresh := newRuntime()
+	fresh := newProcess()
 	rt.mu.Lock()
 	rt.identity = fresh.identity
 	rt.nodeSet = fresh.nodeSet
@@ -125,8 +115,8 @@ func resetRuntime(rt *Runtime) {
 }
 
 // Configure applies process-level options before Run.
-func Configure(options ...RuntimeOption) {
-	rt := DefaultRuntime()
+func Configure(options ...Option) {
+	rt := proc()
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.transition != "" {
@@ -145,10 +135,10 @@ func Configure(options ...RuntimeOption) {
 // Reset stops and clears the process singleton. It is intended for embedded
 // hosts that deliberately run the framework more than once in one process,
 // and for test isolation. Normal applications only call Run once.
-func Reset() { resetRuntime(DefaultRuntime()) }
+func Reset() { resetProcess(proc()) }
 
 // Identity returns a copy of this Runtime's identity scope.
-func (rt *Runtime) Identity() Identity {
+func (rt *process) Identity() Identity {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	identity := rt.identity
@@ -159,17 +149,17 @@ func (rt *Runtime) Identity() Identity {
 }
 
 // Endpoints returns the configured Dubi endpoints for this Runtime.
-func (rt *Runtime) Endpoints() []string {
+func (rt *process) Endpoints() []string {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return append([]string(nil), rt.bootstrap.Endpoints...)
 }
 
-func Endpoints() []string { return DefaultRuntime().Endpoints() }
+func Endpoints() []string { return proc().Endpoints() }
 
-// Run prepares and starts this Runtime, then returns. Process-level waiting is
+// Run prepares and starts the process, then returns. Process-level waiting is
 // provided by the package-level Run or Wait functions.
-func (rt *Runtime) Run(profile ...string) error {
+func (rt *process) Run(profile ...string) error {
 	if len(profile) > 1 {
 		return fmt.Errorf("dubi: Run accepts at most one profile")
 	}
@@ -205,7 +195,7 @@ func (rt *Runtime) Run(profile ...string) error {
 	return nil
 }
 
-func (rt *Runtime) rollbackStartup(runErr error) error {
+func (rt *process) rollbackStartup(runErr error) error {
 	cleanupErr := rt.shutdown(context.Background())
 	runtimeManager.remove(rt)
 	globalRegistry.unfreeze()
@@ -217,9 +207,10 @@ func (rt *Runtime) rollbackStartup(runErr error) error {
 	return runErr
 }
 
-// Run starts the process-wide default runtime.
+// Run starts the process and blocks until it is told to stop (a signal or
+// End), then shuts it down. Use Launch to start without blocking.
 func Run(profile ...string) error {
-	if err := DefaultRuntime().Run(profile...); err != nil {
+	if err := proc().Run(profile...); err != nil {
 		return err
 	}
 	return Wait()
@@ -228,7 +219,7 @@ func Run(profile ...string) error {
 // End gracefully stops and closes the runtime. It is safe to call after a
 // partially completed startup, and is a no-op for a new or already closed
 // runtime.
-func (rt *Runtime) End() error {
+func (rt *process) End() error {
 	err := rt.shutdown(context.Background())
 	if err == nil {
 		runtimeManager.remove(rt)
@@ -236,7 +227,7 @@ func (rt *Runtime) End() error {
 	return err
 }
 
-func (rt *Runtime) shutdown(ctx context.Context) error {
+func (rt *process) shutdown(ctx context.Context) error {
 	rt.mu.Lock()
 	state := rt.state
 	transition := rt.transition
@@ -261,58 +252,54 @@ func (rt *Runtime) shutdown(ctx context.Context) error {
 }
 
 // End closes the process-wide default runtime.
-func End() error { return DefaultRuntime().End() }
+func End() error { return proc().End() }
 
 // Setup, Open, Start, Stop, and Close expose the lifecycle for tests and
 // embedded tooling. Normal applications should use Run and End.
-func Setup(ctx context.Context) error { return DefaultRuntime().Setup(ctx) }
-func Open(ctx context.Context) error  { return DefaultRuntime().Open(ctx) }
-func Start(ctx context.Context) error { return DefaultRuntime().Start(ctx) }
-func Stop(ctx context.Context) error  { return DefaultRuntime().Stop(ctx) }
-func Close(ctx context.Context) error { return DefaultRuntime().Close(ctx) }
+func Setup(ctx context.Context) error { return proc().Setup(ctx) }
+func Open(ctx context.Context) error  { return proc().Open(ctx) }
+func Start(ctx context.Context) error { return proc().Start(ctx) }
+func Stop(ctx context.Context) error  { return proc().Stop(ctx) }
+func Close(ctx context.Context) error { return proc().Close(ctx) }
 
-func Entries() []Entry    { return DefaultRuntime().Entries() }
-func AllEntries() []Entry { return DefaultRuntime().AllEntries() }
+func Entries() []Entry    { return proc().Entries() }
+func AllEntries() []Entry { return proc().AllEntries() }
 
-// DefaultRuntime returns the process-wide runtime. It is created lazily and
-// uses all global registrations unless a profile is selected. The returned
-// handle is shared by the entire process.
-func DefaultRuntime() *Runtime {
-	defaultRuntimeMu.Lock()
-	defer defaultRuntimeMu.Unlock()
-	if defaultRuntime == nil {
-		defaultRuntime = newRuntime()
+// Launch starts the process and returns once it is running. Stop it with End.
+// It suits tests, tools and programs that run their own main loop.
+func Launch(profile ...string) error { return proc().Run(profile...) }
+
+// proc returns the process singleton, created on first use. There is exactly
+// one per process and it is never exposed: the package-level functions are
+// the API.
+func proc() *process {
+	theProcessMu.Lock()
+	defer theProcessMu.Unlock()
+	if theProcess == nil {
+		theProcess = newProcess()
 	}
-	return defaultRuntime
+	return theProcess
 }
 
 var (
-	defaultRuntimeMu sync.Mutex
-	defaultRuntime   *Runtime
+	theProcessMu sync.Mutex
+	theProcess   *process
 )
 
-// Register adds a process registration through the compatibility Runtime
-// handle. It must happen before Setup; package-level Register is preferred.
-func (rt *Runtime) Register(name string, value any) {
-	// The process Registry is the source of truth and performs the setup-time
-	// freeze check. Avoid taking Runtime.mu here: a module callback may invoke
-	// this compatibility method while Setup is dispatching lifecycle hooks.
-	Register(name, value)
-}
-func (rt *Runtime) Entries() []Entry {
+func (rt *process) Entries() []Entry {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return append([]Entry(nil), rt.entries...)
 }
 
 // AllEntries returns all merged component entries before Profile filtering.
-func (rt *Runtime) AllEntries() []Entry {
+func (rt *process) AllEntries() []Entry {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return append([]Entry(nil), rt.allEntries...)
 }
 
-func (rt *Runtime) beginLifecycle(action string, expected ...lifecycle) error {
+func (rt *process) beginLifecycle(action string, expected ...lifecycle) error {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.transition != "" {
@@ -327,25 +314,25 @@ func (rt *Runtime) beginLifecycle(action string, expected ...lifecycle) error {
 	return fmt.Errorf("dubi: %s called in state %s", action, rt.state)
 }
 
-func (rt *Runtime) lifecycleTransition() string {
+func (rt *process) lifecycleTransition() string {
 	rt.mu.Lock()
 	transition := rt.transition
 	rt.mu.Unlock()
 	return transition
 }
 
-func (rt *Runtime) finishLifecycle(state lifecycle) {
+func (rt *process) finishLifecycle(state lifecycle) {
 	rt.mu.Lock()
 	rt.state = state
 	rt.transition = ""
 	rt.mu.Unlock()
 }
 
-func (rt *Runtime) resetLifecycle(state lifecycle) {
+func (rt *process) resetLifecycle(state lifecycle) {
 	rt.finishLifecycle(state)
 }
 
-func (rt *Runtime) Setup(ctx context.Context) error {
+func (rt *process) Setup(ctx context.Context) error {
 	if err := rt.beginLifecycle("setup", stateNew); err != nil {
 		return err
 	}
@@ -454,13 +441,13 @@ func isFoundationEntry(entry Entry) bool {
 }
 
 // Config returns a copy of the process configuration delivered to modules.
-func (rt *Runtime) Config() Map {
+func (rt *process) Config() Map {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return cloneConfigMap(rt.config)
 }
 
-func Config() Map { return DefaultRuntime().Config() }
+func Config() Map { return proc().Config() }
 
 func asProfile(value any) (Profile, bool) {
 	switch profile := value.(type) {
@@ -474,7 +461,7 @@ func asProfile(value any) (Profile, bool) {
 	return Profile{}, false
 }
 
-func (rt *Runtime) Open(ctx context.Context) error {
+func (rt *process) Open(ctx context.Context) error {
 	if err := rt.beginLifecycle("open", stateSetup); err != nil {
 		return err
 	}
@@ -501,11 +488,11 @@ func (rt *Runtime) Open(ctx context.Context) error {
 
 // Start starts all mounted process modules and returns immediately. The caller
 // owns process-level waiting and can stop the process with End.
-func (rt *Runtime) Start(ctx context.Context) error {
+func (rt *process) Start(ctx context.Context) error {
 	return rt.start(ctx)
 }
 
-func (rt *Runtime) start(ctx context.Context) error {
+func (rt *process) start(ctx context.Context) error {
 	if err := rt.beginLifecycle("start", stateOpen); err != nil {
 		return err
 	}
@@ -538,7 +525,7 @@ func (rt *Runtime) start(ctx context.Context) error {
 	return nil
 }
 
-func (rt *Runtime) Stop(ctx context.Context) error {
+func (rt *process) Stop(ctx context.Context) error {
 	if err := rt.beginLifecycle("stop", stateStarted); err != nil {
 		return err
 	}
@@ -561,7 +548,7 @@ func (rt *Runtime) Stop(ctx context.Context) error {
 	return first
 }
 
-func (rt *Runtime) Close(ctx context.Context) error {
+func (rt *process) Close(ctx context.Context) error {
 	if err := rt.beginLifecycle("close", stateStopped, stateOpen, stateSetup); err != nil {
 		return err
 	}
@@ -584,17 +571,14 @@ func normalizeScope(scope string) string {
 	return strings.Trim(strings.ToLower(scope), ". ")
 }
 
-// lifecycleContext gives one module lifecycle callback a process Meta facade.
+// lifecycleContext gives one module lifecycle callback a process Context.
 // Modules can use ctx.Marshal, ctx.Mapping, ctx.String and ctx.Invoke without
 // reaching into Runtime directly.
-func (rt *Runtime) lifecycleContext(ctx context.Context) *Context {
+func (rt *process) lifecycleContext(ctx context.Context) *Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Context{
-		Context: ctx,
-		Meta:    NewMeta().WithContext(ctx),
-	}
+	return NewContext(ctx)
 }
 
 func moduleName(module Module) string {

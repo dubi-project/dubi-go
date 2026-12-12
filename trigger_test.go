@@ -315,7 +315,7 @@ func TestOpenRollbackJoinsModuleTriggeredCallbacks(t *testing.T) {
 	rt := testRuntime()
 	t.Cleanup(Reset)
 	entered, finished := make(chan struct{}), make(chan struct{})
-	Register("probe.opening", Trigger{Action: func(ctx *Context) { close(entered); <-ctx.Context.Done(); close(finished) }})
+	Register("probe.opening", Trigger{Action: func(ctx *Context) { close(entered); <-ctx.Done(); close(finished) }})
 	triggerProbe.open = func(*Context) error {
 		triggerHost.Toggle("probe.opening")
 		awaitTrigger(t, entered)
@@ -336,7 +336,7 @@ func TestEndCancelsAndJoinsActiveTriggers(t *testing.T) {
 	t.Cleanup(Reset)
 	entered := make(chan struct{})
 	finished := make(chan struct{})
-	Register("wait", Trigger{Action: func(ctx *Context) { close(entered); <-ctx.Context.Done(); close(finished) }})
+	Register("wait", Trigger{Action: func(ctx *Context) { close(entered); <-ctx.Done(); close(finished) }})
 	triggerProbe.stop = func(*Context) error {
 		select {
 		case <-finished:
@@ -391,7 +391,7 @@ func TestConcurrentToggleAndReset(t *testing.T) {
 	if len(core.triggerMethods) != 0 || len(core.triggers) != 0 || len(triggers.methods) != 0 {
 		t.Fatal("Reset retained triggers")
 	}
-	if err := DefaultRuntime().Setup(context.Background()); err != nil {
+	if err := proc().Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	SyncToggle("count")

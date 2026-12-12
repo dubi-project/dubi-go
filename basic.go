@@ -233,7 +233,7 @@ func (*basicModule) Stop(*Context) error  { return nil }
 func (*basicModule) Close(*Context) error { return nil }
 
 // Mapping validates and converts data according to base.Vars.
-func (rt *Runtime) Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
+func (rt *process) Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
 	out := base.Map{}
 	if len(values) > 0 && values[0] != nil {
 		out = values[0]
@@ -252,14 +252,14 @@ type MappingPlan struct {
 // PrepareMapping compiles a dynamic mapping definition for repeated use.
 // Mapping remains available for one-off definitions and keeps the flexible
 // map-based API used by application code.
-func (rt *Runtime) PrepareMapping(config base.Vars) *MappingPlan {
+func (rt *process) PrepareMapping(config base.Vars) *MappingPlan {
 	return &MappingPlan{plan: compileMappingPlan(config)}
 }
 
 // ApplyMapping applies a prepared mapping plan. A nil plan falls back to the
 // ordinary dynamic Mapping path so callers can keep optional definitions
 // simple.
-func (rt *Runtime) ApplyMapping(plan *MappingPlan, data base.Map, values ...base.Map) (base.Map, base.Res) {
+func (rt *process) ApplyMapping(plan *MappingPlan, data base.Map, values ...base.Map) (base.Map, base.Res) {
 	if plan == nil || plan.plan == nil {
 		return rt.Mapping(nil, data, values...)
 	}
@@ -270,20 +270,20 @@ func (rt *Runtime) ApplyMapping(plan *MappingPlan, data base.Map, values ...base
 	return rt.basicModule().mappingPlan(plan.plan, data, out, "")
 }
 
-// Mapping uses the default Runtime's basic type registry.
+// Mapping uses the process's basic type registry.
 func Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
-	return DefaultRuntime().Mapping(config, data, values...)
+	return proc().Mapping(config, data, values...)
 }
 
 // PrepareMapping compiles a dynamic mapping definition using the process
 // registry. Mapping plans are safe to reuse for concurrent requests.
 func PrepareMapping(config base.Vars) *MappingPlan {
-	return DefaultRuntime().PrepareMapping(config)
+	return proc().PrepareMapping(config)
 }
 
 // ApplyMapping applies a prepared process-level mapping plan.
 func ApplyMapping(plan *MappingPlan, data base.Map, values ...base.Map) (base.Map, base.Res) {
-	return DefaultRuntime().ApplyMapping(plan, data, values...)
+	return proc().ApplyMapping(plan, data, values...)
 }
 
 func (b *basicModule) mapping(config base.Vars, data base.Map, out base.Map) (base.Map, base.Res) {
@@ -718,7 +718,7 @@ func normalizeBasicValue(value any) any {
 	}
 }
 
-func (rt *Runtime) basicModule() *basicModule {
+func (rt *process) basicModule() *basicModule {
 	return basic
 }
 
@@ -741,7 +741,7 @@ func builtinMimes() map[string]Mime {
 	}
 }
 
-func (rt *Runtime) Mimetype(ext string, defaults ...string) string {
+func (rt *process) Mimetype(ext string, defaults ...string) string {
 	b := rt.basicModule()
 	mimeExt := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
 	if strings.Contains(ext, "/") {
@@ -760,7 +760,7 @@ func (rt *Runtime) Mimetype(ext string, defaults ...string) string {
 }
 
 func Mimetype(ext string, defaults ...string) string {
-	return DefaultRuntime().Mimetype(ext, defaults...)
+	return proc().Mimetype(ext, defaults...)
 }
 
 // Expressions returns a copy of a named regular's expressions, or defaults.
@@ -806,7 +806,7 @@ func registerStatus(key string, code Status, text string) {
 }
 
 // StatusCode returns the internal code registered for a status key.
-func (rt *Runtime) StatusCode(key string, defaults ...int) int {
+func (rt *process) StatusCode(key string, defaults ...int) int {
 	if code, ok := rt.basicModule().statuses[key]; ok {
 		return int(code)
 	}
@@ -817,11 +817,13 @@ func (rt *Runtime) StatusCode(key string, defaults ...int) int {
 }
 
 func StatusCode(key string, defaults ...int) int {
-	return DefaultRuntime().StatusCode(key, defaults...)
+	return proc().StatusCode(key, defaults...)
 }
 
-// Languages returns the Runtime's registered languages.
-func (rt *Runtime) Languages() map[string]Language {
+// Languages returns the registered languages.
+func Languages() map[string]Language { return proc().Languages() }
+
+func (rt *process) Languages() map[string]Language {
 	result := map[string]Language{}
 	for name, language := range rt.basicModule().languages {
 		copyOf := language
@@ -833,7 +835,7 @@ func (rt *Runtime) Languages() map[string]Language {
 }
 
 // DetectLanguage selects the first registered language accepted by a header.
-func (rt *Runtime) DetectLanguage(header string, fallback ...string) string {
+func (rt *process) DetectLanguage(header string, fallback ...string) string {
 	if strings.TrimSpace(header) == "" {
 		if len(fallback) > 0 {
 			return fallback[0]
@@ -864,7 +866,7 @@ func (rt *Runtime) DetectLanguage(header string, fallback ...string) string {
 }
 
 // String resolves one registered translation key.
-func (rt *Runtime) String(language, key string, args ...base.Any) string {
+func (rt *process) String(language, key string, args ...base.Any) string {
 	return rt.basicModule().text(language, key, args...)
 }
 
@@ -891,11 +893,11 @@ func (b *basicModule) text(language, key string, args ...base.Any) string {
 }
 
 func String(language, key string, args ...base.Any) string {
-	return DefaultRuntime().String(language, key, args...)
+	return proc().String(language, key, args...)
 }
 
 // DetectLanguage resolves a request language using the process language
 // catalog.
 func DetectLanguage(header string, fallback ...string) string {
-	return DefaultRuntime().DetectLanguage(header, fallback...)
+	return proc().DetectLanguage(header, fallback...)
 }

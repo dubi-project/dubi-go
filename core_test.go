@@ -11,13 +11,13 @@ import (
 
 func TestMethodAndServiceInvocation(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("math.add", Method{Action: func(ctx *Context) (Map, Res) {
+	Register("math.add", Method{Action: func(ctx *Context) (Map, Res) {
 		left, _ := ctx.Args["left"].(int)
 		right, _ := ctx.Args["right"].(int)
 		return Map{"sum": left + right, "request": ctx.Id()}, nil
 	}})
-	rt.Register("mail.send", Service{Action: func(ctx *Context) Map {
-		return Map{"name": ctx.Value["name"]}
+	Register("mail.send", Service{Action: func(ctx *Context) Map {
+		return Map{"name": ctx.Input["name"]}
 	}})
 
 	ctx := context.Background()
@@ -32,7 +32,7 @@ func TestMethodAndServiceInvocation(t *testing.T) {
 	}
 	defer rt.End()
 
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	data := meta.Invoke("math.add", Map{"left": 2, "right": 3})
 	if !meta.InvokeOK("math.add", Map{"left": 1, "right": 1}) {
 		t.Fatalf("method result = %#v", meta.Result())
@@ -56,9 +56,9 @@ func TestMethodAndServiceInvocation(t *testing.T) {
 
 func TestMethodProfileUsesCoreScope(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("web", Profile{Include: []string{"core:method:*"}})
-	rt.Register("user.get", Method{Action: func(*Context) Map { return Map{"ok": true} }})
-	rt.Register("mail.send", Service{Action: func(*Context) Map { return Map{"ok": true} }})
+	Register("web", Profile{Include: []string{"core:method:*"}})
+	Register("user.get", Method{Action: func(*Context) Map { return Map{"ok": true} }})
+	Register("mail.send", Service{Action: func(*Context) Map { return Map{"ok": true} }})
 
 	if err := rt.Run("web"); err != nil {
 		t.Fatal(err)
@@ -78,15 +78,15 @@ func TestMethodAndServiceSettingsAreCopiedIntoContext(t *testing.T) {
 		ctx.Settings["kind"] = "changed"
 		return Map{"kind": kind}
 	}
-	rt.Register("settings.method", Method{Settings: methodSettings, Action: action})
-	rt.Register("settings.service", Service{Settings: serviceSettings, Action: action})
+	Register("settings.method", Method{Settings: methodSettings, Action: action})
+	Register("settings.service", Service{Settings: serviceSettings, Action: action})
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
 	defer rt.End()
 	for i := 0; i < 2; i++ {
 		for name, want := range map[string]string{"settings.method": "method", "settings.service": "service"} {
-			if data := NewMeta().Invoke(name); data["kind"] != want {
+			if data := NewContext(context.Background()).Invoke(name); data["kind"] != want {
 				t.Fatalf("%s context settings: %v", name, data)
 			}
 		}
@@ -98,10 +98,10 @@ func TestMethodAndServiceSettingsAreCopiedIntoContext(t *testing.T) {
 
 func TestMethodSupportsDynamicErrorReturns(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("dynamic", Method{Action: func(*Context) (any, error) {
+	Register("dynamic", Method{Action: func(*Context) (any, error) {
 		return map[string]any{"ok": true}, nil
 	}})
-	rt.Register("broken", Service{Action: func(*Context) (Map, error) {
+	Register("broken", Service{Action: func(*Context) (Map, error) {
 		return nil, errors.New("service failed")
 	}})
 	if err := rt.Setup(context.Background()); err != nil {
@@ -109,7 +109,7 @@ func TestMethodSupportsDynamicErrorReturns(t *testing.T) {
 	}
 	defer rt.Close(context.Background())
 
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	data := meta.Invoke("dynamic")
 	if data["ok"] != true || meta.Result() == nil || meta.Result().Fail() {
 		t.Fatalf("dynamic return = %#v, %v", data, meta.Result())
@@ -121,7 +121,7 @@ func TestMethodSupportsDynamicErrorReturns(t *testing.T) {
 
 func TestMethodMapsArgsAndData(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("user.get", Method{
+	Register("user.get", Method{
 		Args: Vars{"id": {Type: "int", Required: true}},
 		Data: Vars{"name": {Type: "string"}},
 		Action: func(ctx *Context) Map {
@@ -143,10 +143,10 @@ func TestMethodMapsArgsAndData(t *testing.T) {
 
 func TestServiceSupportsListAndBooleanReturns(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("users.list", Service{Action: func(*Context) []Map {
+	Register("users.list", Service{Action: func(*Context) []Map {
 		return []Map{{"id": "u-1"}, {"id": "u-2"}}
 	}})
-	rt.Register("feature.enabled", Service{Action: func(*Context) bool { return true }})
+	Register("feature.enabled", Service{Action: func(*Context) bool { return true }})
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}

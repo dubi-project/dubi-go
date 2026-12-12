@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -30,7 +31,7 @@ func main() {
 }
 
 func run() (err error) {
-	if err = dubi.DefaultRuntime().Run(); err != nil {
+	if err = dubi.Launch(); err != nil {
 		return err
 	}
 	defer func() {
@@ -38,8 +39,8 @@ func run() (err error) {
 			err = closeErr
 		}
 	}()
-	meta := dubi.NewMeta()
-	lib := meta.Library("greeting")
+	ctx := dubi.NewContext(context.Background())
+	lib := ctx.Library("greeting")
 	data := lib.Invoke("say", Map{"name": "Ada"})
 	if result := lib.Result(); result.Fail() {
 		return result
@@ -47,7 +48,7 @@ func run() (err error) {
 	fmt.Println(data["message"])
 
 	// A second invoker can override settings without changing shared defaults.
-	localized := meta.Library("greeting", Map{"prefix": "你好"})
+	localized := ctx.Library("greeting", Map{"prefix": "你好"})
 	data = localized.Invoke("say", Map{"name": "Ada"})
 	if result := localized.Result(); result.Fail() {
 		return result

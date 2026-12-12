@@ -1,6 +1,7 @@
 package dubi
 
 import (
+	"context"
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -42,7 +43,7 @@ func TestScopeRegistrationAndProfile(t *testing.T) {
 	if err := rt.Run("selected"); err != nil {
 		t.Fatal(err)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	if data, result := rt.Invoke(meta, "user.get", nil); result.Fail() || data["id"] != 1 {
 		t.Fatalf("scoped method call: %v %v", data, result)
 	}

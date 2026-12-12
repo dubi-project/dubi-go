@@ -4,7 +4,6 @@ package web
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -31,22 +30,22 @@ import (
 type Module struct {
 	mu sync.RWMutex
 
-	enabled      bool
-	config       Config
-	servers      map[string]ServerConfig
-	routers      map[string]Router
-	filters      map[string]Filter
-	handlers     map[string]Handler
-	serverStates map[string]*serverState
+	enabled  bool
+	config   Config
+	sites    map[string]Site
+	routers  map[string]Router
+	filters  map[string]Filter
+	handlers map[string]Handler
+	server   *serverState
 }
 
 var (
 	module = &Module{
-		servers:      make(map[string]ServerConfig),
-		routers:      make(map[string]Router),
-		filters:      make(map[string]Filter),
-		handlers:     make(map[string]Handler),
-		serverStates: make(map[string]*serverState),
+		config:   Config{Options: defaultOptions()},
+		sites:    make(map[string]Site),
+		routers:  make(map[string]Router),
+		filters:  make(map[string]Filter),
+		handlers: make(map[string]Handler),
 	}
 	host dubi.Host
 )
@@ -58,8 +57,8 @@ func init() {
 var _ dubi.Module = (*Module)(nil)
 
 func (i *Module) initMaps() {
-	if i.servers == nil {
-		i.servers = make(map[string]ServerConfig)
+	if i.sites == nil {
+		i.sites = make(map[string]Site)
 	}
 	if i.routers == nil {
 		i.routers = make(map[string]Router)
@@ -70,25 +69,22 @@ func (i *Module) initMaps() {
 	if i.handlers == nil {
 		i.handlers = make(map[string]Handler)
 	}
-	if i.serverStates == nil {
-		i.serverStates = make(map[string]*serverState)
-	}
 }
 
 // Reset clears process module state for the deprecated test constructor.
 func (i *Module) Reset() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	for _, server := range i.serverStates {
-		_ = server.close(context.Background())
+	if i.server != nil {
+		_ = i.server.close(context.Background())
 	}
 	i.enabled = false
-	i.config = Config{}
-	i.servers = make(map[string]ServerConfig)
+	i.config = Config{Options: defaultOptions()}
+	i.sites = make(map[string]Site)
 	i.routers = make(map[string]Router)
 	i.filters = make(map[string]Filter)
 	i.handlers = make(map[string]Handler)
-	i.serverStates = make(map[string]*serverState)
+	i.server = nil
 }
 
 // Config loads the HTTP section before registrations are delivered.
@@ -108,9 +104,8 @@ func (i *Module) Config(global Map) error {
 	if err != nil {
 		return err
 	}
-	i.enabled = config.Require || config.Static != "" || configHasStatic(config.Servers, config.Sites)
+	i.enabled = i.enabled || config.Require || config.Static != ""
 	i.config = config
-	i.servers = config.Servers
 	return nil
 }
 
@@ -120,6 +115,12 @@ func (i *Module) Register(name string, value any) {
 	defer i.mu.Unlock()
 	i.initMaps()
 	switch item := value.(type) {
+	case Site:
+		i.registerSite(name, item)
+	case *Site:
+		if item != nil {
+			i.registerSite(name, *item)
+		}
 	case Router:
 		i.routers[name] = item
 		i.enabled = true
@@ -227,59 +228,51 @@ func (i *Module) Register(name string, value any) {
 	}
 }
 
+func (i *Module) registerSite(name string, site Site) {
+	name = strings.TrimSpace(name)
+	if site.Name == "" {
+		site.Name = name
+	}
+	i.sites[name] = site
+	i.enabled = true
+}
+
 func (i *Module) Setup(hostContext *dubi.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if !i.enabled {
 		return nil
 	}
-	if len(i.servers) == 0 {
-		i.servers = map[string]ServerConfig{defaultServerName: defaultServerConfig(i.config)}
-	}
-	if err := validateServers(i.servers); err != nil {
+	if err := validateConfig(i.config); err != nil {
 		return err
 	}
-	i.serverStates = make(map[string]*serverState, len(i.servers))
-	serverNames := make(map[string]struct{}, len(i.servers))
-	for _, name := range sortedKeys(i.servers) {
-		serverNames[name] = struct{}{}
+	if _, err := compileSiteHosts(i.sites); err != nil {
+		return err
 	}
-	for _, name := range sortedKeys(i.servers) {
-		config := i.servers[name]
-		server := newServerState(config, serverNames)
-		if err := server.register(i.routers, i.filters, i.handlers); err != nil {
-			return fmt.Errorf("web server %q: %w", name, err)
-		}
-		i.serverStates[name] = server
+	server := newServerState(i.config, i.sites)
+	if err := server.register(i.routers, i.filters, i.handlers); err != nil {
+		return err
 	}
+	i.server = server
 	return nil
 }
 
-// Open creates every configured listener. A partial open is rolled back when
-// any listener cannot bind its address.
+// Open binds the listener.
 func (i *Module) Open(*dubi.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	opened := make([]*serverState, 0, len(i.serverStates))
-	for _, name := range sortedKeys(i.serverStates) {
-		server := i.serverStates[name]
-		if err := server.open(); err != nil {
-			for _, previous := range opened {
-				_ = previous.close(context.Background())
-			}
-			return fmt.Errorf("web server %q: %w", name, err)
-		}
-		opened = append(opened, server)
+	if i.server == nil {
+		return nil
 	}
-	return nil
+	return i.server.open()
 }
 
-// Start serves every configured listener in its own goroutine.
+// Start serves the listener in its own goroutine.
 func (i *Module) Start(*dubi.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	for _, name := range sortedKeys(i.serverStates) {
-		i.serverStates[name].start()
+	if i.server != nil {
+		i.server.start()
 	}
 	return nil
 }
@@ -289,58 +282,45 @@ func (i *Module) Stop(*dubi.Context) error { return nil }
 func (i *Module) Close(hostContext *dubi.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	shutdownContext := context.Background()
+	var shutdownContext context.Context = context.Background()
 	if hostContext != nil {
-		shutdownContext = hostContext.Context
+		shutdownContext = hostContext
 	}
-	var first error
-	for _, name := range sortedKeys(i.serverStates) {
-		server := i.serverStates[name]
-		if err := server.close(shutdownContext); err != nil && first == nil {
-			first = fmt.Errorf("web server %q: %w", name, err)
-		}
+	if i.server == nil {
+		return nil
 	}
-	return first
+	return i.server.close(shutdownContext)
 }
 
-// ConfiguredServers returns a copy of the process module's resolved HTTP servers.
-func (i *Module) ConfiguredServers() map[string]ServerConfig {
+// Configured returns a copy of the HTTP configuration and registered Sites.
+func (i *Module) Configured() (Config, map[string]Site) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
-	result := make(map[string]ServerConfig, len(i.servers))
-	for name, server := range i.servers {
-		result[name] = server.Clone()
+	sites := make(map[string]Site, len(i.sites))
+	for name, site := range i.sites {
+		sites[name] = site
 	}
-	return result
+	return i.config.Clone(), sites
 }
-
-const defaultServerName = "default"
 
 type serverState struct {
-	config         ServerConfig
-	serverNames    map[string]struct{}
-	listener       net.Listener
-	server         *stdhttp.Server
-	started        bool
-	muxes          map[string]*stdhttp.ServeMux
-	pathMuxes      map[string]*stdhttp.ServeMux
-	pathPatterns   map[string]map[string]struct{}
-	filters        map[string][]Filter
-	handlers       map[string][]Handler
-	hasRoutes      bool
-	hasStatic      bool
-	pipelines      map[string]*sitePipeline
-	routes         *routeRegistry
-	exactSites     map[string]string
-	wildcardSites  []siteHostPattern
-	automaticSites map[string]string
-	cors           map[string]corsPolicy
-	concurrency    chan struct{}
-}
-
-type siteHostPattern struct {
-	suffix string
-	site   string
+	config       Config
+	sites        map[string]Site
+	hosts        siteHosts
+	listener     net.Listener
+	server       *stdhttp.Server
+	started      bool
+	muxes        map[string]*stdhttp.ServeMux
+	pathMuxes    map[string]*stdhttp.ServeMux
+	pathPatterns map[string]map[string]struct{}
+	filters      map[string][]Filter
+	handlers     map[string][]Handler
+	hasRoutes    bool
+	hasStatic    bool
+	pipelines    map[string]*sitePipeline
+	routes       *routeRegistry
+	cors         map[string]corsPolicy
+	concurrency  chan struct{}
 }
 
 type corsPolicy struct {
@@ -366,39 +346,36 @@ type sitePipeline struct {
 	outcomes      map[string][]func(*Context)
 }
 
-func newServerState(config ServerConfig, serverNames map[string]struct{}) *serverState {
+// newServerState prepares the listener for config and the registered Sites.
+// Setup validates the Sites first; an invalid set compiles to no host labels.
+func newServerState(config Config, sites map[string]Site) *serverState {
 	muxes := make(map[string]*stdhttp.ServeMux)
 	pathMuxes := make(map[string]*stdhttp.ServeMux)
 	pathPatterns := make(map[string]map[string]struct{})
-	if len(config.Sites) == 0 {
-		muxes[""] = stdhttp.NewServeMux()
-		pathMuxes[""] = stdhttp.NewServeMux()
-		pathPatterns[""] = make(map[string]struct{})
-	} else {
-		for name := range config.Sites {
-			muxes[name] = stdhttp.NewServeMux()
-			pathMuxes[name] = stdhttp.NewServeMux()
-			pathPatterns[name] = make(map[string]struct{})
-		}
+	names := []string{""}
+	if len(sites) > 0 {
+		names = sortedKeys(sites)
 	}
-	exactSites, wildcardSites, automaticSites := compileSiteHosts(config)
-	cors := make(map[string]corsPolicy, len(config.Sites)+1)
+	for _, name := range names {
+		muxes[name] = stdhttp.NewServeMux()
+		pathMuxes[name] = stdhttp.NewServeMux()
+		pathPatterns[name] = make(map[string]struct{})
+	}
+	hosts, _ := compileSiteHosts(sites)
+	cors := make(map[string]corsPolicy, len(sites)+1)
 	cors[""] = compileCORSPolicy(config.Cross)
-	for name, site := range config.Sites {
+	for name, site := range sites {
 		cors[name] = compileCORSPolicy(mergeMap(config.Cross, site.Cross))
 	}
 	return &serverState{
-		config: config, serverNames: serverNames, muxes: muxes,
+		config: config, sites: sites, hosts: hosts, muxes: muxes,
 		pathMuxes: pathMuxes, pathPatterns: pathPatterns,
 		filters: make(map[string][]Filter), handlers: make(map[string][]Handler),
-		hasStatic:      config.Static != "" || sitesHaveStatic(config.Sites),
-		pipelines:      make(map[string]*sitePipeline),
-		routes:         newRouteRegistry(config),
-		exactSites:     exactSites,
-		wildcardSites:  wildcardSites,
-		automaticSites: automaticSites,
-		cors:           cors,
-		concurrency:    newConcurrencyGate(config.Options.MaxConcurrency),
+		hasStatic:   config.Static != "" || sitesHaveStatic(sites),
+		pipelines:   make(map[string]*sitePipeline),
+		routes:      newRouteRegistry(config, hosts),
+		cors:        cors,
+		concurrency: newConcurrencyGate(config.Options.MaxConcurrency),
 	}
 }
 
@@ -418,7 +395,7 @@ func (s *serverState) settingsForSite(site string) Map {
 		settings["compress"] = true
 	}
 	if site != "" {
-		settings = mergeMap(settings, s.config.Sites[site].Settings)
+		settings = mergeMap(settings, s.sites[site].Settings)
 	}
 	return settings
 }
@@ -479,9 +456,9 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 		compiledRouters := expandRouters(name, router)
 		for _, compiledName := range sortedKeys(compiledRouters) {
 			compiled := compiledRouters[compiledName]
-			sites, route, ok := routeSites(s.config, s.serverNames, compiledName)
-			if !ok {
-				continue
+			sites, route, err := s.routeSites(compiledName, true)
+			if err != nil {
+				return err
 			}
 			uris := append([]string(nil), compiled.Uris...)
 			if compiled.Uri != "" {
@@ -535,7 +512,7 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 					registered.serve = func(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.Request) {
 						ctx.Query = resetMap(ctx.Query)
 						queryValuesInto(ctx.Query, request)
-						values := assignMap(ctx.Value, ctx.Params)
+						values := assignMap(ctx.Input, ctx.Params)
 						for key, value := range ctx.Query {
 							values[key] = value
 						}
@@ -553,7 +530,7 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 						for key, value := range form {
 							values[key] = value
 						}
-						ctx.Value = values
+						ctx.Input = values
 						if !authorizeRouter(ctx, handler) {
 							return
 						}
@@ -591,20 +568,14 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 	}
 	for _, name := range sortedKeys(filters) {
 		filter := filters[name]
-		sites, _, ok := routeSites(s.config, s.serverNames, name)
-		if !ok {
-			continue
-		}
+		sites, _, _ := s.routeSites(name, false)
 		for _, site := range sites {
 			s.filters[site] = append(s.filters[site], filter)
 		}
 	}
 	for _, name := range sortedKeys(handlers) {
 		handler := handlers[name]
-		sites, _, ok := routeSites(s.config, s.serverNames, name)
-		if !ok {
-			continue
-		}
+		sites, _, _ := s.routeSites(name, false)
 		for _, site := range sites {
 			s.handlers[site] = append(s.handlers[site], handler)
 		}
@@ -679,8 +650,8 @@ func (s *serverState) compilePipelines(registeredRoutes map[string][]*routeHandl
 			items = append(items, s.filters[site]...)
 		}
 		staticRoot := s.config.Static
-		if site != "" && s.config.Sites[site].Static != "" {
-			staticRoot = s.config.Sites[site].Static
+		if site != "" && s.sites[site].Static != "" {
+			staticRoot = s.sites[site].Static
 		}
 		staticRootAbs := ""
 		staticPrefix := ""
@@ -899,21 +870,9 @@ func assignFiles(target, source map[string][]*multipart.FileHeader) map[string][
 	return target
 }
 
-func sitesHaveStatic(sites map[string]SiteConfig) bool {
+func sitesHaveStatic(sites map[string]Site) bool {
 	for _, site := range sites {
 		if site.Static != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func configHasStatic(servers map[string]ServerConfig, sites map[string]SiteConfig) bool {
-	if sitesHaveStatic(sites) {
-		return true
-	}
-	for _, server := range servers {
-		if server.Static != "" || sitesHaveStatic(server.Sites) {
 			return true
 		}
 	}
@@ -927,22 +886,11 @@ func (s *serverState) open() error {
 	}
 	port := s.config.Port
 	if port == 0 {
-		port = 8080
+		port = DefaultPort
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, fmt.Sprint(port)))
 	if err != nil {
 		return err
-	}
-	if s.config.TLS.Cert != "" {
-		certificate, loadErr := tls.LoadX509KeyPair(s.config.TLS.Cert, s.config.TLS.Key)
-		if loadErr != nil {
-			_ = listener.Close()
-			return fmt.Errorf("load tls certificate: %w", loadErr)
-		}
-		listener = tls.NewListener(listener, &tls.Config{
-			Certificates: []tls.Certificate{certificate},
-			MinVersion:   tls.VersionTLS12,
-		})
 	}
 	s.listener = listener
 	s.server = &stdhttp.Server{
@@ -1012,7 +960,6 @@ func (s *serverState) serveHTTP(writer stdhttp.ResponseWriter, request *stdhttp.
 			if s.hasStatic {
 				ctx = acquireContext(writer, request)
 				ctx.Site = site
-				ctx.Server = s.config.Name
 				ctx.Settings = assignMap(ctx.Settings, p.settings)
 				ctx.routes = s.routes
 				if p.serveStatic(ctx) {
@@ -1029,8 +976,8 @@ func (s *serverState) serveHTTP(writer stdhttp.ResponseWriter, request *stdhttp.
 	}
 	ctx = acquireContext(writer, request)
 	ctx.Site = site
-	ctx.Server = s.config.Name
 	ctx.RemoteIP = s.resolveClientIP(request)
+	ctx.secure = s.isSecure(request)
 	ctx.Settings = assignMap(ctx.Settings, p.settings)
 	ctx.routes = s.routes
 	ctx.HTTP.Request = request
@@ -1265,15 +1212,11 @@ func (s *serverState) start() {
 		return
 	}
 	s.started = true
-	server, listener, name := s.server, s.listener, s.config.Name
-	scheme := "http"
-	if s.config.TLS.Cert != "" {
-		scheme = "https"
-	}
-	log.Printf("dubi web: listening server=%q url=%s://%s sites=%d", name, scheme, listener.Addr(), len(s.config.Sites))
+	server, listener := s.server, s.listener
+	log.Printf("dubi web: listening url=http://%s sites=%d", listener.Addr(), len(s.sites))
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, stdhttp.ErrServerClosed) {
-			log.Printf("dubi web: serve failed server=%q error=%v", name, err)
+			log.Printf("dubi web: serve failed error=%v", err)
 		}
 	}()
 }
@@ -1313,55 +1256,51 @@ func (s *serverState) close(parent context.Context) error {
 	return nil
 }
 
-func routeSites(config ServerConfig, serverNames map[string]struct{}, name string) (sites []string, route string, ok bool) {
+// routeSites maps a registration name to its Sites and route name.
+// "<site>.<name>" belongs to that Site and "*.<name>" to every Site. Without
+// registered Sites everything belongs to the single default site "". With
+// Sites, another name is a global filter or handler (site ""), or a route of
+// the Default Site; a route that no Site can take is an error.
+func (s *serverState) routeSites(name string, router bool) (sites []string, route string, err error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, "", false
+		return nil, "", nil
 	}
-	if strings.HasPrefix(name, "*.") {
-		route = strings.TrimPrefix(name, "*.")
-		if len(config.Sites) == 0 {
-			return []string{""}, route, true
+	if rest, ok := strings.CutPrefix(name, "*."); ok {
+		if len(s.sites) == 0 {
+			return []string{""}, rest, nil
 		}
-		for site := range config.Sites {
-			sites = append(sites, site)
-		}
-		return sites, route, true
+		return sortedKeys(s.sites), rest, nil
 	}
-	parts := strings.SplitN(name, ".", 3)
-	if len(config.Sites) == 0 {
-		if len(parts) > 1 {
-			if _, isServer := serverNames[parts[0]]; isServer {
-				if parts[0] != config.Name {
-					return nil, "", false
-				}
-				return []string{""}, strings.Join(parts[1:], "."), true
-			}
-			if config.Name != defaultServerName {
-				return nil, "", false
-			}
-		}
-		return []string{""}, name, true
+	if len(s.sites) == 0 {
+		return []string{""}, name, nil
 	}
-	if len(parts) == 3 && parts[0] == config.Name {
-		if _, exists := config.Sites[parts[1]]; exists {
-			return []string{parts[1]}, parts[2], true
+	if prefix, rest, ok := strings.Cut(name, "."); ok {
+		if _, exists := s.sites[prefix]; exists {
+			return []string{prefix}, rest, nil
 		}
 	}
-	if len(parts) == 3 {
-		if _, isServer := serverNames[parts[0]]; isServer {
-			return nil, "", false
-		}
+	if !router {
+		return []string{""}, name, nil
 	}
-	if len(parts) >= 2 {
-		if _, exists := config.Sites[parts[0]]; exists {
-			return []string{parts[0]}, strings.Join(parts[1:], "."), true
-		}
+	if s.hosts.hasDefault {
+		return []string{s.hosts.fallback}, name, nil
 	}
-	if config.Name != defaultServerName {
-		return nil, "", false
+	return nil, "", fmt.Errorf("web route %q names no registered Site and no Site is Default", name)
+}
+
+// isSecure reports whether the client used HTTPS, directly or through a
+// trusted reverse proxy that sets X-Forwarded-Proto.
+func (s *serverState) isSecure(request *stdhttp.Request) bool {
+	if request.TLS != nil {
+		return true
 	}
-	return []string{""}, name, true
+	proto := request.Header.Get("X-Forwarded-Proto")
+	if proto == "" || !s.isTrustedProxy(requestPeerIP(request.RemoteAddr)) {
+		return false
+	}
+	first, _, _ := strings.Cut(proto, ",")
+	return strings.EqualFold(strings.TrimSpace(first), "https")
 }
 
 type httpContextKey struct{}

@@ -1,6 +1,7 @@
 package dubi
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -22,10 +23,10 @@ type Library struct {
 func (Library) Scope() string    { return "core:library" }
 func (Library) Foundation() bool { return true }
 
-// LibraryInvoker binds one Library's settings to a request Meta. Create a new
-// invoker per request; the invoker and its Meta retain the latest call result.
+// LibraryInvoker binds one Library's settings to a request Context. Create a new
+// invoker per request; the invoker and its Context retain the latest call result.
 type LibraryInvoker struct {
-	meta     *Meta
+	meta     *Context
 	name     string
 	settings Map
 	result   Res
@@ -72,9 +73,9 @@ func (c *coreModule) registerLibrary(name string, definition Library) {
 // Library creates a local invoker sharing this request's identity, context,
 // authentication, language, and result. Settings are merged in order:
 // Method defaults, Library defaults, then the supplied overrides.
-func (m *Meta) Library(name string, settings ...Map) *LibraryInvoker {
+func (m *Context) Library(name string, settings ...Map) *LibraryInvoker {
 	if m == nil {
-		m = NewMeta()
+		m = NewContext(context.Background())
 	}
 	name = normalizeLibraryName(name)
 	values := Map{}
@@ -99,7 +100,7 @@ func (l *LibraryInvoker) Invoke(name string, values ...Map) Map {
 		return nil
 	}
 	if l.meta == nil {
-		l.meta = NewMeta()
+		l.meta = NewContext(context.Background())
 	}
 	fullName := joinLibraryName(l.name, normalizeLibraryName(name))
 	var value Map
@@ -111,14 +112,14 @@ func (l *LibraryInvoker) Invoke(name string, values ...Map) Map {
 		l.result = ResultOf(1, "library method not found: "+fullName)
 	} else {
 		var result Res
-		data, result = DefaultRuntime().invoke(l.meta, fullName, value, true, l.settings)
+		data, result = proc().invoke(l.meta, fullName, value, true, l.settings)
 		l.result = defaultRes(result)
 	}
 	l.meta.Result(l.result)
 	return data
 }
 
-// Result returns the last result without clearing it, matching Meta.Result.
+// Result returns the last result without clearing it, matching Context.Result.
 // Before the first call, the invoker has the standard successful result.
 func (l *LibraryInvoker) Result() Res {
 	if l == nil || l.result == nil {

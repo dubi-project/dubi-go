@@ -10,19 +10,19 @@ import (
 )
 
 func TestRunLoadingInvokesMethodAndStoresLocals(t *testing.T) {
-	rt := testRuntime()
-	rt.Register("user.get", dubi.Method{Action: func(ctx *dubi.Context) Map {
+	dubi.Reset()
+	dubi.Register("user.get", dubi.Method{Action: func(ctx *dubi.Context) Map {
 		return Map{"id": ctx.Args["id"], "name": "alice"}
 	}})
-	if err := rt.Setup(context.Background()); err != nil {
+	if err := dubi.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close(context.Background())
+	defer dubi.Close(context.Background())
 
 	ctx := &Context{
-		Meta:  dubi.NewMeta(),
-		Value: Map{"id": "u-1"},
-		Args:  Map{"id": "u-1"},
+		Context: dubi.NewContext(context.Background()),
+		Input:   Map{"id": "u-1"},
+		Args:    Map{"id": "u-1"},
 	}
 	if !runLoading(ctx, Loading{
 		"user": {Invoke: "user.get", Required: true},
@@ -36,9 +36,9 @@ func TestRunLoadingInvokesMethodAndStoresLocals(t *testing.T) {
 
 func TestRunLoadingFailsWhenRequiredValueIsMissing(t *testing.T) {
 	ctx := &Context{
-		Meta:  dubi.NewMeta(),
-		Value: Map{},
-		Args:  Map{},
+		Context: dubi.NewContext(context.Background()),
+		Input:   Map{},
+		Args:    Map{},
 	}
 	if runLoading(ctx, Loading{
 		"user": {Invoke: "user.get", Required: true},
@@ -81,7 +81,7 @@ func TestDefaultHTTPOutcomeResults(t *testing.T) {
 	}
 	for _, item := range tests {
 		t.Run(item.name, func(t *testing.T) {
-			ctx := &Context{Meta: dubi.NewMeta()}
+			ctx := &Context{Context: dubi.NewContext(context.Background())}
 			item.call(ctx)
 			if ctx.Code != item.code || ctx.Result() == nil || ctx.Result().Code() != 1 || ctx.Result().Status() != item.status || ctx.Body != item.text {
 				t.Fatalf("outcome = code:%d result:%v body:%q", ctx.Code, ctx.Result(), ctx.Body)
@@ -93,7 +93,7 @@ func TestDefaultHTTPOutcomeResults(t *testing.T) {
 func TestNewContextUsesProcessCapabilities(t *testing.T) {
 	request := httptest.NewRequest("GET", "http://example.test/", nil)
 	ctx := NewContext(httptest.NewRecorder(), request)
-	if ctx.Meta == nil {
+	if ctx.Context == nil {
 		t.Fatal("context did not bind the default Runtime")
 	}
 	if got := ctx.String("notfound"); got != "Not Found" {

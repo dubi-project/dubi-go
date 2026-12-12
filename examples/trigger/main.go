@@ -39,7 +39,7 @@ func main() {
 }
 
 func run() (err error) {
-	if err = dubi.DefaultRuntime().Run(); err != nil {
+	if err = dubi.Launch(); err != nil {
 		return err
 	}
 	defer func() {

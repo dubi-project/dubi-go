@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"testing"
 
+	dubi "github.com/dubi-project/dubi-go"
 	. "github.com/dubi-project/dubi-go/base"
 )
 
@@ -52,18 +53,18 @@ func BenchmarkQueryValuesNested(b *testing.B) {
 }
 
 func BenchmarkMappingPrepared(b *testing.B) {
-	runtime := testRuntime()
+	dubi.Reset()
 	definition := Vars{
 		"user": {Type: "object", Children: Vars{
 			"name": {Type: "string", Required: true},
 			"age":  {Type: "int"},
 		}},
 	}
-	plan := runtime.PrepareMapping(definition)
+	plan := dubi.PrepareMapping(definition)
 	data := Map{"user": Map{"name": "Ada", "age": "36"}}
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		_, _ = runtime.ApplyMapping(plan, data)
+		_, _ = dubi.ApplyMapping(plan, data)
 	}
 }
 
@@ -88,7 +89,7 @@ func BenchmarkRequestFormValuesForm(b *testing.B) {
 }
 
 func BenchmarkHTTPRouteEndToEnd(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	err := server.register(map[string]Router{
 		"index": {Uri: "/", Action: func(ctx *Context) { ctx.JSON(Map{"ok": true}) }},
 	}, nil, nil)
@@ -107,7 +108,7 @@ func BenchmarkHTTPRouteEndToEnd(b *testing.B) {
 }
 
 func BenchmarkHTTPRouteFrameworkOnly(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{
 		"index": {Uri: "/", Action: func(ctx *Context) { ctx.JSON(Map{"ok": true}) }},
 	}, nil, nil); err != nil {
@@ -126,7 +127,7 @@ func BenchmarkHTTPRouteFrameworkOnly(b *testing.B) {
 }
 
 func BenchmarkHTTPRoutePipeline(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(
 		map[string]Router{
 			"index": {Uri: "/", Action: func(ctx *Context) { ctx.JSON(Map{"ok": true}) }},
@@ -151,7 +152,7 @@ func BenchmarkHTTPRoutePipeline(b *testing.B) {
 }
 
 func BenchmarkHTTPRouteParallel(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{
 		"user": {
 			Uri:    "/users/{id}",
@@ -174,7 +175,7 @@ func BenchmarkHTTPRouteParallel(b *testing.B) {
 }
 
 func BenchmarkHTTPRoutePathParameter(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{
 		"user": {Uri: "/users/{id}", Action: func(ctx *Context) { ctx.Status(http.StatusNoContent) }},
 	}, nil, nil); err != nil {
@@ -193,7 +194,7 @@ func BenchmarkHTTPRoutePathParameter(b *testing.B) {
 }
 
 func BenchmarkHTTPNotFoundEndToEnd(b *testing.B) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	request := httptest.NewRequest(http.MethodGet, "http://example.test/missing", nil)
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {

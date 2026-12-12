@@ -2,7 +2,6 @@ package web
 
 import (
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -10,24 +9,21 @@ import (
 	. "github.com/dubi-project/dubi-go/base"
 )
 
-// Config is the HTTP module configuration. Direct fields describe the
-// implicit default server; Servers describes the explicit multi-server form.
+// Config is the HTTP entry configuration of one process. A process serves
+// one listener; another port means another process, selected with a profile.
+// Domains and TLS belong to the reverse proxy in front (for example Nginx):
+// every host is accepted and mapped to a registered Site by its labels.
 type Config struct {
 	Host     string
 	Port     int
-	Domains  []string
 	Static   string
 	Require  bool
 	Settings Map
 	Cross    Map
 	Options  ServerOptions
-	TLS      TLSConfig
-	Sites    map[string]SiteConfig
-	Servers  map[string]ServerConfig
 }
 
 // ServerOptions holds server timeouts, request limits, and transport behavior.
-// Root options are defaults; each server can override individual fields.
 type ServerOptions struct {
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
@@ -39,70 +35,24 @@ type ServerOptions struct {
 	MaxBodyBytes      int64
 	MaxConcurrency    int
 	Compress          bool
-	TrustedProxies    []string
+	// TrustedProxies may set X-Forwarded-For, X-Real-IP and
+	// X-Forwarded-Proto. The default trusts only the local host, where a
+	// reverse proxy usually runs.
+	TrustedProxies []string
 }
 
-// TLSConfig enables HTTPS for one Web server when both files are present.
-type TLSConfig struct {
-	Cert string
-	Key  string
-}
+// DefaultPort is the listener port when the configuration names none.
+const DefaultPort = 8080
 
-// ServerConfig describes one listener. Each server may host several Sites.
-type ServerConfig struct {
-	Name     string
-	Host     string
-	Port     int
-	Domains  []string
-	Static   string
-	Settings Map
-	Cross    Map
-	Options  ServerOptions
-	TLS      TLSConfig
-	Sites    map[string]SiteConfig
-}
-
-// SiteConfig matches request domains inside one listener. Host in Config and
-// ServerConfig is exclusively the listener binding address.
-type SiteConfig struct {
-	Name     string
-	Static   string
-	Domains  []string
-	Aliases  []string
-	Settings Map
-	Cross    Map
+func defaultOptions() ServerOptions {
+	return ServerOptions{TrustedProxies: []string{"127.0.0.1", "::1"}}
 }
 
 func (c Config) Clone() Config {
 	copyOf := c
-	copyOf.Domains = append([]string(nil), c.Domains...)
-	copyOf.Static = c.Static
 	copyOf.Settings = c.Settings.Clone()
 	copyOf.Cross = c.Cross.Clone()
 	copyOf.Options = c.Options.Clone()
-	copyOf.Sites = cloneSites(c.Sites)
-	copyOf.Servers = cloneServers(c.Servers)
-	return copyOf
-}
-
-func (c ServerConfig) Clone() ServerConfig {
-	copyOf := c
-	copyOf.Domains = append([]string(nil), c.Domains...)
-	copyOf.Static = c.Static
-	copyOf.Settings = c.Settings.Clone()
-	copyOf.Cross = c.Cross.Clone()
-	copyOf.Options = c.Options.Clone()
-	copyOf.Sites = cloneSites(c.Sites)
-	return copyOf
-}
-
-func (c SiteConfig) Clone() SiteConfig {
-	copyOf := c
-	copyOf.Static = c.Static
-	copyOf.Domains = append([]string(nil), c.Domains...)
-	copyOf.Aliases = append([]string(nil), c.Aliases...)
-	copyOf.Settings = c.Settings.Clone()
-	copyOf.Cross = c.Cross.Clone()
 	return copyOf
 }
 
@@ -188,12 +138,26 @@ func parseOptions(section Map, defaults ServerOptions) (ServerOptions, error) {
 	}, nil
 }
 
+// removedConfigKeys names configuration that no longer exists, with what to
+// do instead, so an old file fails loudly instead of being ignored.
+var removedConfigKeys = map[string]string{
+	"servers": "one process serves one port; run another process with its own profile",
+	"server":  "one process serves one port; run another process with its own profile",
+	"sites":   "register web.Site in code",
+	"site":    "register web.Site in code",
+	"domains": "every host is accepted; a request selects a Site by its host labels",
+	"domain":  "every host is accepted; a request selects a Site by its host labels",
+	"hosts":   "every host is accepted; a request selects a Site by its host labels",
+	"tls":     "terminate TLS in the reverse proxy",
+}
+
 func parseConfig(section Map) (Config, error) {
-	domains, _, err := configuredDomains(section, "domains", "domain")
-	if err != nil {
-		return Config{}, fmt.Errorf("web: %w", err)
+	for _, key := range sortedKeys(removedConfigKeys) {
+		if _, exists := section[key]; exists {
+			return Config{}, fmt.Errorf("web.%s is not supported: %s", key, removedConfigKeys[key])
+		}
 	}
-	options, err := parseOptions(section, ServerOptions{})
+	options, err := parseOptions(section, defaultOptions())
 	if err != nil {
 		return Config{}, err
 	}
@@ -204,166 +168,25 @@ func parseConfig(section Map) (Config, error) {
 	config := Config{
 		Host:     stringValue(section["host"]),
 		Port:     intValue(section["port"]),
-		Domains:  domains,
 		Static:   stringValue(section["static"]),
 		Require:  boolValue(section["require"]),
 		Settings: settings,
 		Cross:    mapValue(section["cross"]),
 		Options:  options,
-		TLS:      parseTLS(section["tls"]),
 	}
-	if raw, ok := section["sites"]; ok {
-		sites, err := parseSites(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("web sites: %w", err)
-		}
-		config.Sites = sites
-	}
-	if raw, ok := section["servers"]; ok {
-		if len(config.Sites) > 0 {
-			return Config{}, fmt.Errorf("web.sites cannot be combined with web.servers; put sites under a server")
-		}
-		servers, err := parseServers(raw, config)
-		if err != nil {
-			return Config{}, err
-		}
-		config.Servers = servers
-	}
-	return config, nil
+	return config, validateConfig(config)
 }
 
-func parseServers(raw any, defaults Config) (map[string]ServerConfig, error) {
-	section, ok := asMap(raw)
-	if !ok {
-		return nil, fmt.Errorf("web.servers must be an object")
+func validateConfig(config Config) error {
+	if config.Port < 0 || config.Port > 65535 {
+		return fmt.Errorf("web has invalid port %d", config.Port)
 	}
-	servers := make(map[string]ServerConfig, len(section))
-	for rawName, rawValue := range section {
-		name := strings.TrimSpace(rawName)
-		if name == "" {
-			return nil, fmt.Errorf("web server name is empty")
-		}
-		serverMap, ok := asMap(rawValue)
-		if !ok {
-			return nil, fmt.Errorf("web server %q must be an object", name)
-		}
-		domains, present, err := configuredDomains(serverMap, "domains", "domain")
-		if err != nil {
-			return nil, fmt.Errorf("web server %q: %w", name, err)
-		}
-		if !present {
-			domains = append([]string(nil), defaults.Domains...)
-		}
-		options, err := parseOptions(serverMap, defaults.Options)
-		if err != nil {
-			return nil, fmt.Errorf("web server %q: %w", name, err)
-		}
-		settings, err := configGroup(serverMap, "settings", "setting")
-		if err != nil {
-			return nil, fmt.Errorf("web server %q: %w", name, err)
-		}
-		server := ServerConfig{
-			Name:     name,
-			Host:     firstString(serverMap["host"], defaults.Host),
-			Port:     firstInt(serverMap["port"], defaults.Port),
-			Domains:  domains,
-			Static:   firstString(serverMap["static"], defaults.Static),
-			Settings: mergeMap(defaults.Settings, settings),
-			Cross:    mergeMap(defaults.Cross, mapValue(serverMap["cross"])),
-			Options:  options,
-			TLS:      mergeTLS(defaults.TLS, parseTLS(serverMap["tls"])),
-		}
-		if rawSites, exists := serverMap["sites"]; exists {
-			sites, err := parseSites(rawSites)
-			if err != nil {
-				return nil, fmt.Errorf("web server %q sites: %w", name, err)
-			}
-			server.Sites = sites
-		}
-		servers[name] = server
+	o := config.Options
+	if o.ReadTimeout < 0 || o.ReadHeaderTimeout < 0 || o.WriteTimeout < 0 || o.IdleTimeout < 0 || o.RequestTimeout < 0 || o.ShutdownTimeout < 0 {
+		return fmt.Errorf("web has a negative timeout")
 	}
-	return servers, nil
-}
-
-func parseSites(raw any) (map[string]SiteConfig, error) {
-	section, ok := asMap(raw)
-	if !ok {
-		return nil, fmt.Errorf("sites must be an object")
-	}
-	sites := make(map[string]SiteConfig, len(section))
-	for rawName, rawValue := range section {
-		name := strings.TrimSpace(rawName)
-		if name == "" {
-			return nil, fmt.Errorf("site name is empty")
-		}
-		site := SiteConfig{Name: name}
-		if rawValue != nil {
-			siteMap, ok := asMap(rawValue)
-			if !ok {
-				return nil, fmt.Errorf("site %q must be an object", name)
-			}
-			domains, _, err := configuredDomains(siteMap, "domains", "domain", "hosts")
-			if err != nil {
-				return nil, fmt.Errorf("site %q: %w", name, err)
-			}
-			site.Domains = domains
-			site.Static = stringValue(siteMap["static"])
-			site.Aliases = stringList(firstPresent(siteMap, "aliases", "alias"))
-			settings, err := configGroup(siteMap, "settings", "setting")
-			if err != nil {
-				return nil, fmt.Errorf("site %q: %w", name, err)
-			}
-			site.Settings = settings
-			site.Cross = mapValue(siteMap["cross"])
-		}
-		sites[name] = site
-	}
-	return sites, nil
-}
-
-func defaultServerConfig(config Config) ServerConfig {
-	return ServerConfig{
-		Name:     defaultServerName,
-		Host:     config.Host,
-		Port:     config.Port,
-		Domains:  append([]string(nil), config.Domains...),
-		Static:   config.Static,
-		Settings: config.Settings.Clone(),
-		Cross:    config.Cross.Clone(),
-		Options:  config.Options.Clone(),
-		TLS:      config.TLS,
-		Sites:    cloneSites(config.Sites),
-	}
-}
-
-func validateServers(servers map[string]ServerConfig) error {
-	seen := make(map[string]string, len(servers))
-	for rawName, server := range servers {
-		name := strings.TrimSpace(rawName)
-		if name == "" {
-			return fmt.Errorf("web server name is empty")
-		}
-		if server.Port < 0 || server.Port > 65535 {
-			return fmt.Errorf("web server %q has invalid port %d", name, server.Port)
-		}
-		if server.Options.ReadTimeout < 0 || server.Options.ReadHeaderTimeout < 0 || server.Options.WriteTimeout < 0 || server.Options.IdleTimeout < 0 || server.Options.RequestTimeout < 0 || server.Options.ShutdownTimeout < 0 {
-			return fmt.Errorf("web server %q has a negative timeout", name)
-		}
-		if server.Options.MaxHeaderBytes < 0 || server.Options.MaxBodyBytes < 0 || server.Options.MaxConcurrency < 0 {
-			return fmt.Errorf("web server %q has a negative request limit", name)
-		}
-		if (server.TLS.Cert == "") != (server.TLS.Key == "") {
-			return fmt.Errorf("web server %q must configure both tls.cert and tls.key", name)
-		}
-		host := server.Host
-		if host == "" {
-			host = "0.0.0.0"
-		}
-		address := net.JoinHostPort(host, strconv.Itoa(server.Port))
-		if previous, exists := seen[address]; exists {
-			return fmt.Errorf("web servers %q and %q use the same address %s", previous, name, address)
-		}
-		seen[address] = name
+	if o.MaxHeaderBytes < 0 || o.MaxBodyBytes < 0 || o.MaxConcurrency < 0 {
+		return fmt.Errorf("web has a negative request limit")
 	}
 	return nil
 }
@@ -499,27 +322,6 @@ func firstStringList(value any, fallback []string) []string {
 	return stringList(value)
 }
 
-func parseTLS(value any) TLSConfig {
-	section, ok := asMap(value)
-	if !ok {
-		return TLSConfig{}
-	}
-	return TLSConfig{
-		Cert: firstString(section["cert"], stringValue(section["certificate"])),
-		Key:  firstString(section["key"], stringValue(section["private_key"])),
-	}
-}
-
-func mergeTLS(base, overlay TLSConfig) TLSConfig {
-	if overlay.Cert != "" {
-		base.Cert = overlay.Cert
-	}
-	if overlay.Key != "" {
-		base.Key = overlay.Key
-	}
-	return base
-}
-
 func boolValue(value any) bool {
 	switch item := value.(type) {
 	case bool:
@@ -530,20 +332,6 @@ func boolValue(value any) bool {
 	default:
 		return false
 	}
-}
-
-func firstString(value any, fallback string) string {
-	if text := stringValue(value); text != "" {
-		return text
-	}
-	return fallback
-}
-
-func firstInt(value any, fallback int) int {
-	if parsed := intValue(value); parsed != 0 {
-		return parsed
-	}
-	return fallback
 }
 
 func firstPresent(section Map, names ...string) any {
@@ -581,28 +369,6 @@ func cleanStrings(values []string) []string {
 		if value = strings.TrimSpace(value); value != "" {
 			result = append(result, value)
 		}
-	}
-	return result
-}
-
-func cloneSites(values map[string]SiteConfig) map[string]SiteConfig {
-	if values == nil {
-		return nil
-	}
-	result := make(map[string]SiteConfig, len(values))
-	for name, value := range values {
-		result[name] = value.Clone()
-	}
-	return result
-}
-
-func cloneServers(values map[string]ServerConfig) map[string]ServerConfig {
-	if values == nil {
-		return nil
-	}
-	result := make(map[string]ServerConfig, len(values))
-	for name, value := range values {
-		result[name] = value.Clone()
 	}
 	return result
 }

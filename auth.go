@@ -58,7 +58,7 @@ type tokenEnvelope struct {
 
 // authModule is a built-in process module. The implementation is local for
 // now; a later Dubi-backed implementation can preserve the same process and
-// Meta API.
+// Context API.
 type authModule struct {
 	mu      sync.RWMutex
 	secret  []byte
@@ -237,11 +237,11 @@ func newAuthSecret() []byte {
 // revocation key.
 func NewTokenID() string { return newUniqueID("tok") }
 
-func (rt *Runtime) authModule() *authModule {
+func (rt *process) authModule() *authModule {
 	return auth
 }
 
-func (rt *Runtime) issueToken(value Token) (string, Token, error) {
+func (rt *process) issueToken(value Token) (string, Token, error) {
 	auth := rt.authModule()
 	if auth == nil {
 		return "", Token{}, ErrAuthUnavailable
@@ -250,13 +250,13 @@ func (rt *Runtime) issueToken(value Token) (string, Token, error) {
 }
 
 // SignToken signs a Token using the process auth service.
-func (rt *Runtime) SignToken(value Token) (string, error) {
+func (rt *process) SignToken(value Token) (string, error) {
 	result, _, err := rt.issueToken(value)
 	return result, err
 }
 
 // VerifyToken verifies a Token and checks its local revocation table.
-func (rt *Runtime) VerifyToken(value string) (Token, error) {
+func (rt *process) VerifyToken(value string) (Token, error) {
 	auth := rt.authModule()
 	if auth == nil {
 		return Token{}, ErrAuthUnavailable
@@ -266,7 +266,7 @@ func (rt *Runtime) VerifyToken(value string) (Token, error) {
 
 // RevokeToken revokes a Token ID until the supplied Unix expiry. When no
 // expiry is supplied, the process default token lifetime is used.
-func (rt *Runtime) RevokeToken(id string, expires ...int64) error {
+func (rt *process) RevokeToken(id string, expires ...int64) error {
 	auth := rt.authModule()
 	if auth == nil {
 		return ErrAuthUnavailable
@@ -283,7 +283,7 @@ func (rt *Runtime) RevokeToken(id string, expires ...int64) error {
 }
 
 // AuthCookieName returns the configured local auth cookie name.
-func (rt *Runtime) AuthCookieName() string {
+func (rt *process) AuthCookieName() string {
 	auth := rt.authModule()
 	if auth == nil {
 		return defaultCookieName
@@ -297,10 +297,10 @@ func (rt *Runtime) AuthCookieName() string {
 }
 
 // AuthCookieName returns the process auth cookie name.
-func AuthCookieName() string { return DefaultRuntime().AuthCookieName() }
+func AuthCookieName() string { return proc().AuthCookieName() }
 
 // AuthTTL returns the configured local Token lifetime.
-func (rt *Runtime) AuthTTL() time.Duration {
+func (rt *process) AuthTTL() time.Duration {
 	auth := rt.authModule()
 	if auth == nil {
 		return defaultTokenTTL
@@ -314,17 +314,17 @@ func (rt *Runtime) AuthTTL() time.Duration {
 }
 
 // AuthTTL returns the process auth token lifetime.
-func AuthTTL() time.Duration { return DefaultRuntime().AuthTTL() }
+func AuthTTL() time.Duration { return proc().AuthTTL() }
 
 // SignToken signs a Token using the process auth service.
-func SignToken(value Token) (string, error) { return DefaultRuntime().SignToken(value) }
+func SignToken(value Token) (string, error) { return proc().SignToken(value) }
 
 // VerifyToken verifies a Token using the process auth service.
-func VerifyToken(value string) (Token, error) { return DefaultRuntime().VerifyToken(value) }
+func VerifyToken(value string) (Token, error) { return proc().VerifyToken(value) }
 
 // RevokeToken revokes a Token ID on the process auth service.
 func RevokeToken(id string, expires ...int64) error {
-	return DefaultRuntime().RevokeToken(id, expires...)
+	return proc().RevokeToken(id, expires...)
 }
 
 func authConfigMap(value any) (Map, bool) {

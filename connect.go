@@ -3,8 +3,10 @@ package dubi
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	. "github.com/dubi-project/dubi-go/base"
 	"github.com/dubi-project/dubi-go/client"
@@ -23,27 +25,29 @@ type connection struct {
 type connectionState struct {
 	mu   sync.Mutex
 	conn *connection
+	// ready mirrors conn for hot paths that must not wait for a connection.
+	ready atomic.Pointer[connection]
 }
 
 // Connect sets the process connection explicitly and verifies it. It is the
 // in-code equivalent of DUBI_ENDPOINT and DUBI_TOKEN.
 func Connect(endpoint, token string) error {
-	rt := DefaultRuntime()
+	rt := proc()
 	rt.mu.Lock()
 	rt.bootstrap.Endpoints = cleanEndpoints([]string{endpoint})
 	rt.bootstrap.Token = strings.TrimSpace(token)
 	rt.mu.Unlock()
-	rt.link.mu.Lock()
-	rt.link.conn = nil
-	rt.link.mu.Unlock()
+	rt.resetConnection()
 	if _, res := rt.connect(context.Background()); res.Fail() {
 		return res
 	}
 	return nil
 }
 
-// Connected reports whether this process has an endpoint and Token to use.
-func (rt *Runtime) Connected() bool {
+// Connected reports whether the process has an endpoint and Token to use.
+func Connected() bool { return proc().Connected() }
+
+func (rt *process) Connected() bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	return len(rt.bootstrap.Endpoints) > 0 && rt.bootstrap.Token != ""
@@ -51,7 +55,7 @@ func (rt *Runtime) Connected() bool {
 
 // connect returns the verified connection, creating it on first use. A failed
 // attempt is not cached, so the next call tries again.
-func (rt *Runtime) connect(ctx context.Context) (*connection, Res) {
+func (rt *process) connect(ctx context.Context) (*connection, Res) {
 	rt.link.mu.Lock()
 	defer rt.link.mu.Unlock()
 	if rt.link.conn != nil {
@@ -84,14 +88,51 @@ func (rt *Runtime) connect(ctx context.Context) (*connection, Res) {
 	}
 	conn := &connection{client: c, tenant: me.TenantID, cachebases: map[string]string{}}
 	rt.link.conn = conn
+	rt.link.ready.Store(conn)
 	rt.mu.Lock()
 	rt.identity.Tenant = me.TenantID
 	rt.mu.Unlock()
 	return conn, OK
 }
 
-func (rt *Runtime) resetConnection() {
+func (rt *process) resetConnection() {
 	rt.link.mu.Lock()
 	rt.link.conn = nil
+	rt.link.ready.Store(nil)
 	rt.link.mu.Unlock()
+}
+
+// NextID returns a cluster Snowflake ID, unique across the DUBI cluster. Use
+// it for business identifiers instead of random ones. IDs are leased in
+// blocks, so a call rarely goes to the network. It fails when the process is
+// not connected to DUBI.
+func NextID(ctx context.Context) (int64, error) {
+	conn, res := proc().connect(ctx)
+	if res.Fail() {
+		return 0, res
+	}
+	id, err := conn.client.NextID(ctx)
+	if err != nil {
+		return 0, dubiResult(err)
+	}
+	return id, nil
+}
+
+// NextID36 returns NextID in lowercase base 36, the form DUBI uses for IDs.
+func NextID36(ctx context.Context) (string, error) {
+	id, err := NextID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(id, 36), nil
+}
+
+// leasedID returns a cluster ID already at hand, without waiting.
+func leasedID() (string, bool) {
+	if conn := proc().link.ready.Load(); conn != nil {
+		if id, ok := conn.client.TryNextID(); ok {
+			return strconv.FormatInt(id, 36), true
+		}
+	}
+	return "", false
 }

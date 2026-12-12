@@ -26,7 +26,7 @@ dubi.Toggle("data.test", Map{"table": "user"})     // 各监听器异步并发�
 dubi.SyncToggle("data.test", Map{"table": "user"}) // 按注册顺序同步执行
 ```
 
-每个监听器有独立的 Meta、Context、Settings 和动态 Map/List/字节数据快照，
+每个监听器有独立的 `dubi.Context`、Settings 和动态 Map/List/字节数据快照，
 不会通过修改参数污染其他监听器。Action 固定为 `func(*dubi.Context)`，不返回 error
 或业务数据；复用 Method 的 Args 映射和 Res 语义，需要标记失败时用 `ctx.Result(res)`。
 Nullable 表示允许部分参数，不注入缺失参数的默认值。

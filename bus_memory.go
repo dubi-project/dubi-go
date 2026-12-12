@@ -97,7 +97,7 @@ func (b *memoryBus) choose(key string, services []ServiceInfo) ServiceInfo {
 	return services[index]
 }
 
-func (b *memoryBus) Request(meta *Meta, name string, value Map) (Map, Res) {
+func (b *memoryBus) Request(meta *Context, name string, value Map) (Map, Res) {
 	b.mu.Lock()
 	if !b.ready || b.ctx.Err() != nil {
 		b.mu.Unlock()
@@ -110,24 +110,24 @@ func (b *memoryBus) Request(meta *Meta, name string, value Map) (Map, Res) {
 	}
 	service := b.choose("request:"+name, services)
 	b.mu.Unlock()
-	if err := meta.Context().Err(); err != nil {
+	if err := meta.std().Err(); err != nil {
 		return nil, ErrorResult(err)
 	}
 	return invokeBusService(meta, service.Name, value)
 }
 
-func (b *memoryBus) Broadcast(meta *Meta, name string, value Map) error {
+func (b *memoryBus) Broadcast(meta *Context, name string, value Map) error {
 	return b.submit(meta, "broadcast", name, value)
 }
-func (b *memoryBus) Dispatch(meta *Meta, name string, value Map) error {
+func (b *memoryBus) Dispatch(meta *Context, name string, value Map) error {
 	return b.submit(meta, "dispatch", name, value)
 }
-func (b *memoryBus) Enqueue(meta *Meta, name string, value Map) error {
+func (b *memoryBus) Enqueue(meta *Context, name string, value Map) error {
 	return b.submit(meta, "enqueue", name, value)
 }
 
-func (b *memoryBus) submit(meta *Meta, mode, name string, value Map) error {
-	if err := meta.Context().Err(); err != nil {
+func (b *memoryBus) submit(meta *Context, mode, name string, value Map) error {
+	if err := meta.std().Err(); err != nil {
 		return err
 	}
 	b.mu.Lock()
@@ -186,15 +186,15 @@ func (b *memoryBus) submit(meta *Meta, mode, name string, value Map) error {
 	for _, service := range selected {
 		// The subscription destination is now fixed. Notify enters the same
 		// task executor as Enqueue without another send or recipient selection.
-		// Detach from the entry request lifetime, including pooled Web Meta.
-		snapshot := copyBusMeta(meta, lifetime, true)
+		// Detach from the entry request lifetime, including pooled Web Context.
+		snapshot := copyBusContext(meta, lifetime, true)
 		payload := cloneConfigMap(value)
 		go b.run(snapshot, service, payload, queue, notification)
 	}
 	return nil
 }
 
-func (b *memoryBus) run(meta *Meta, service ServiceInfo, payload Map, queue bool, notification string) {
+func (b *memoryBus) run(meta *Context, service ServiceInfo, payload Map, queue bool, notification string) {
 	defer func() {
 		b.mu.Lock()
 		b.pending--
@@ -202,21 +202,21 @@ func (b *memoryBus) run(meta *Meta, service ServiceInfo, payload Map, queue bool
 		b.active.Done()
 	}()
 	for attempt := 1; ; attempt++ {
-		if meta.Context().Err() != nil {
+		if meta.std().Err() != nil {
 			return
 		}
 		select {
-		case <-meta.Context().Done():
+		case <-meta.std().Done():
 			return
 		case b.workers <- struct{}{}:
 		}
-		if meta.Context().Err() != nil {
+		if meta.std().Err() != nil {
 			<-b.workers
 			return
 		}
-		// A fresh Meta and payload on every attempt keep mutations from leaking
+		// A fresh Context and payload on every attempt keep mutations from leaking
 		// across retries; the immutable task ID remains the same.
-		invocation := copyBusMeta(meta, meta.Context(), false)
+		invocation := copyBusContext(meta, meta.std(), false)
 		if queue {
 			invocation.attempt = attempt
 		}
@@ -225,7 +225,7 @@ func (b *memoryBus) run(meta *Meta, service ServiceInfo, payload Map, queue bool
 		if result == nil || result.OK() {
 			return
 		}
-		if meta.Context().Err() != nil {
+		if meta.std().Err() != nil {
 			return
 		}
 		if !queue {
@@ -239,7 +239,7 @@ func (b *memoryBus) run(meta *Meta, service ServiceInfo, payload Map, queue bool
 		}
 		timer := time.NewTimer(service.Retry[attempt-1])
 		select {
-		case <-meta.Context().Done():
+		case <-meta.std().Done():
 			timer.Stop()
 			return
 		case <-timer.C:
@@ -247,7 +247,7 @@ func (b *memoryBus) run(meta *Meta, service ServiceInfo, payload Map, queue bool
 	}
 }
 
-func invokeBusService(meta *Meta, name string, value Map) (Map, Res) {
+func invokeBusService(meta *Context, name string, value Map) (Map, Res) {
 	data, result, _ := (moduleHost{}).InvokeLocalService(meta, name, value)
 	return data, result
 }
@@ -274,6 +274,6 @@ func (b *memoryBus) Failures() []BusFailure {
 	return failures
 }
 
-func (b *memoryBus) Notify(meta *Meta, name string, value Map) error {
+func (b *memoryBus) Notify(meta *Context, name string, value Map) error {
 	return b.submit(meta, "notify", name, value)
 }

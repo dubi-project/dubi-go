@@ -19,19 +19,19 @@ type Identity struct {
 	Node    string
 }
 
-func WithRole(role string) RuntimeOption {
-	return func(rt *Runtime) { rt.identity.Role = strings.TrimSpace(role) }
+func WithRole(role string) Option {
+	return func(rt *process) { rt.identity.Role = strings.TrimSpace(role) }
 }
 
-func WithProfile(profile string) RuntimeOption {
-	return func(rt *Runtime) {
+func WithProfile(profile string) Option {
+	return func(rt *process) {
 		rt.identity.Profile = strings.TrimSpace(profile)
 		rt.profileSet = true
 	}
 }
 
-func WithNode(node string) RuntimeOption {
-	return func(rt *Runtime) {
+func WithNode(node string) Option {
+	return func(rt *process) {
 		rt.identity.Node = strings.TrimSpace(node)
 		rt.nodeSet = rt.identity.Node != ""
 	}
@@ -54,10 +54,13 @@ var processRequest struct {
 
 var requestSequence atomic.Uint64
 
-// newRequestID uses one random process prefix and an atomic sequence. The
-// random prefix separates processes while the sequence avoids a crypto/rand
-// call on every request.
+// newRequestID returns a leased cluster ID when the process is connected and
+// one is at hand. Otherwise it uses one random process prefix and an atomic
+// sequence, which never waits.
 func newRequestID() string {
+	if id, ok := leasedID(); ok {
+		return id
+	}
 	processRequest.Do(func() { processRequest.value = newUniqueID("req") })
 	var buffer [64]byte
 	value := buffer[:0]
@@ -67,7 +70,7 @@ func newRequestID() string {
 	return string(value)
 }
 
-// newWriteScope is a short random scope for a Meta copy sharing a request ID.
+// newWriteScope is a short random scope for a Context copy sharing a request ID.
 func newWriteScope() string {
 	buf := make([]byte, 6)
 	if _, err := rand.Read(buf); err != nil {

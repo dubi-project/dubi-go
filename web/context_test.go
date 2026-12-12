@@ -58,12 +58,12 @@ func TestContextStatusCodePredictsResponseStatus(t *testing.T) {
 }
 
 func TestRouterAuthUsesKindAndCookie(t *testing.T) {
-	runtime := testRuntime()
-	if err := runtime.Setup(context.Background()); err != nil {
+	dubi.Reset()
+	if err := dubi.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	defer runtime.Close(context.Background())
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	defer dubi.Close(context.Background())
+	server := newServerState(Config{}, nil)
 	err := server.register(map[string]Router{
 		"login": {
 			Uri:  "/login",
@@ -91,7 +91,7 @@ func TestRouterAuthUsesKindAndCookie(t *testing.T) {
 		t.Fatalf("login status = %d, body = %q", loginResponse.Code, loginResponse.Body.String())
 	}
 	cookies := loginResponse.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != runtime.AuthCookieName() || cookies[0].Value == "" {
+	if len(cookies) != 1 || cookies[0].Name != dubi.AuthCookieName() || cookies[0].Value == "" {
 		t.Fatalf("auth cookie = %#v", cookies)
 	}
 
@@ -103,7 +103,7 @@ func TestRouterAuthUsesKindAndCookie(t *testing.T) {
 		t.Fatalf("profile response = %d %q", profileResponse.Code, profileResponse.Body.String())
 	}
 
-	adminToken, err := runtime.SignToken(dubi.Token{Auth: true, Kind: "admin"})
+	adminToken, err := dubi.SignToken(dubi.Token{Auth: true, Kind: "admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,3 +130,5 @@ func TestAssignInputValueNested(t *testing.T) {
 		t.Fatalf("tags = %#v, want %#v", values["tags"], want)
 	}
 }
+
+var _ context.Context = (*Context)(nil)

@@ -88,8 +88,8 @@ func TestConfigFileProvidesRuntimeProfile(t *testing.T) {
 	}
 	t.Setenv("DUBI_CONFIG", path)
 	rt := testRuntime()
-	rt.Register("user.get", Method{})
-	rt.Register("mail.send", Service{})
+	Register("user.get", Method{})
+	Register("mail.send", Service{})
 	if err := rt.Run(); err != nil {
 		t.Fatal(err)
 	}

@@ -76,9 +76,11 @@ func Notifications() map[string]Notification {
 // need not be persistent. The returned error is not a listener business result.
 func Notify(name string, values ...Map) error { return notifyBus(nil, name, busValue(values)) }
 
-func (m *Meta) Notify(name string, values ...Map) error { return notifyBus(m, name, busValue(values)) }
+func (m *Context) Notify(name string, values ...Map) error {
+	return notifyBus(m, name, busValue(values))
+}
 
-func notifyBus(meta *Meta, name string, value Map) error {
+func notifyBus(meta *Context, name string, value Map) error {
 	name = strings.TrimSpace(name)
 	notifications.RLock()
 	definition, exists := notifications.items[name]

@@ -11,7 +11,7 @@ import (
 )
 
 func TestPipelineDispatchPreservesRouteRequestValues(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	err := server.register(
 		map[string]Router{
 			"user": {
@@ -61,7 +61,7 @@ func TestURLFormParsingPreservesNestedValues(t *testing.T) {
 }
 
 func TestPipelineDispatchPreservesServeMuxMethodMismatch(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	err := server.register(
 		map[string]Router{
 			"create": {Method: http.MethodPost, Uri: "/items", Action: func(ctx *Context) { ctx.Text("created") }},
@@ -90,7 +90,7 @@ func TestPipelineDispatchPreservesServeMuxMethodMismatch(t *testing.T) {
 }
 
 func TestPipelineDispatchPreservesMultiSegmentPathValue(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	err := server.register(map[string]Router{
 		"files": {
 			Uri: "/files/{path...}",
@@ -118,7 +118,7 @@ func TestPipelineDispatchPreservesMultiSegmentPathValue(t *testing.T) {
 }
 
 func TestPipelineDispatchExtractsMultiplePathValues(t *testing.T) {
-	server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{}, nil)
 	if err := server.register(map[string]Router{
 		"post": {
 			Uri: "/users/{user}/posts/{post}",
@@ -138,10 +138,9 @@ func TestPipelineDispatchExtractsMultiplePathValues(t *testing.T) {
 }
 
 func TestServerMaxConcurrencyRejectsOverload(t *testing.T) {
-	server := newServerState(ServerConfig{
-		Name:    defaultServerName,
+	server := newServerState(Config{
 		Options: ServerOptions{MaxConcurrency: 1},
-	}, map[string]struct{}{defaultServerName: {}})
+	}, nil)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	if err := server.register(map[string]Router{

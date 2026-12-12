@@ -34,7 +34,7 @@ func TestAnswerOptionalTextAndData(t *testing.T) {
 		{name: "response filter clears data", action: func(ctx *Context) { ctx.Answer(nil, Map{"id": 1}) }, response: func(ctx *Context) { clear(ctx.Data) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := newServerState(ServerConfig{Name: defaultServerName}, map[string]struct{}{defaultServerName: {}})
+			server := newServerState(Config{}, nil)
 			if err := server.register(map[string]Router{"answer": {Uri: "/", Action: test.action}}, map[string]Filter{"answer": {Response: test.response}}, nil); err != nil {
 				t.Fatal(err)
 			}

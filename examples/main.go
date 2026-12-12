@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log"
 
 	"github.com/dubi-project/dubi-go"
@@ -28,11 +27,17 @@ func init() {
 		}, nil
 	}})
 	dubi.Register("mail.send", dubi.Service{Action: func(ctx *dubi.Context) Map {
-		return Map{"sent": ctx.Value["subject"]}
+		return Map{"sent": ctx.Input["subject"]}
 	}})
 
 	// HTTP is a standard entry point. Router actions write HTTP responses
 	// directly; Method/Service calls remain optional business operations.
+	//
+	// Sites need no host configuration: a request selects the Site named by
+	// a label of its host. Locally, http://localhost:18780/ is "www" (the
+	// Default) and http://api.localhost:18780/users/1 is "api".
+	dubi.Register("www", web.Site{Default: true})
+	dubi.Register("api", web.Site{})
 	dubi.Register("*.access", web.Filter{
 		Serve: func(ctx *web.Context) {
 			log.Printf("http request site=%s host=%s method=%s path=%s", ctx.Site, ctx.Host, ctx.Method, ctx.Path)
@@ -86,7 +91,7 @@ func init() {
 		},
 	})
 	dubi.Register("web", dubi.Profile{
-		Include: []string{"empty:filter:*", "core:method:*", "web:router:*", "web:filter:*", "web:handler:*"},
+		Include: []string{"empty:filter:*", "core:method:*", "web:site:*", "web:router:*", "web:filter:*", "web:handler:*"},
 		Exclude: []string{"user.admin"},
 	})
 	dubi.Register("worker", dubi.Profile{
@@ -96,22 +101,25 @@ func init() {
 }
 
 func main() {
-	log.Println("starting the process runtime with profile web; press Ctrl-C to stop")
-	dubi.Configure(dubi.WithProfile("web"))
-	if err := dubi.Setup(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-	printEntries("all", dubi.AllEntries())
-	printEntries("matched", dubi.Entries())
-	if err := dubi.Open(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-	if err := dubi.Start(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-	if err := dubi.Wait(); err != nil {
-		log.Fatal(err)
-	}
+
+	dubi.Run()
+
+	// log.Println("starting the process runtime with profile web; press Ctrl-C to stop")
+	// dubi.Configure(dubi.WithProfile("web"))
+	// if err := dubi.Setup(context.Background()); err != nil {
+	// 	log.Fatal(err)
+	// }
+	// printEntries("all", dubi.AllEntries())
+	// printEntries("matched", dubi.Entries())
+	// if err := dubi.Open(context.Background()); err != nil {
+	// 	log.Fatal(err)
+	// }
+	// if err := dubi.Start(context.Background()); err != nil {
+	// 	log.Fatal(err)
+	// }
+	// if err := dubi.Wait(); err != nil {
+	// 	log.Fatal(err)
+	// }
 }
 
 func printEntries(label string, entries []dubi.Entry) {

@@ -19,7 +19,7 @@ dubi.Register("mail.provider", dubi.Library{
 ```
 
 模块初始化时使用 `dubi.Register` 注册，Runtime 启动后即可在 Method、Service、
-Web Context 等所有嵌入 Meta 的上下文中调用：
+Web Context 等所有 `dubi.Context` 及内嵌它的上下文中调用：
 
 ```go
 mail := ctx.Library("mail.provider", Map{"account": "tenant-a"})
@@ -27,7 +27,7 @@ data := mail.Invoke("send", Map{"subject": "hello"})
 result := mail.Result()
 ```
 
-也可以使用 `dubi.NewMeta().Library(...)`。完整示例：
+也可以使用 `dubi.NewContext(ctx).Library(...)`。完整示例：
 
 ```sh
 go run ./examples/library
@@ -60,11 +60,11 @@ Library 共用 core 模块，无需单独 Mount，也不引入驱动或外部依
 成员也可以通过完整名称 `ctx.Invoke("mail.provider.send", args)` 调用；这种普通
 Method 调用只使用 Method 自身的 Settings。需要 Library 配置时使用 `ctx.Library`。
 
-## Meta 与结果
+## 请求与结果
 
-Library 调用沿用当前 Meta，保留请求 ID、Context、认证信息、语言等请求状态。
-每次调用同时更新 invoker 与 Meta 的结果；`Result()` 读取不清空结果，下一次调用
+Library 调用沿用当前请求，保留请求 ID、取消与截止时间、认证信息、语言等请求状态。
+每次调用同时更新 invoker 与请求的结果；`Result()` 读取不清空结果，下一次调用
 覆盖旧结果。首次调用前 `lib.Result()` 为 `dubi.OK`。
 
 提供 `InvokeOK` 和 `InvokeFail` 便捷方法。每个请求创建自己的 invoker，不要跨请求
-共享持有 Meta 的 LibraryInvoker；Library 定义本身可以被所有请求复用。
+共享 LibraryInvoker；Library 定义本身可以被所有请求复用。

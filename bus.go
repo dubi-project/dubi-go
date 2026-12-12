@@ -21,7 +21,7 @@ var (
 // Request/Broadcast/Dispatch/Enqueue address service registration names.
 // Notify addresses registered Notification names. Async methods acknowledge submission, not
 // business execution. Implementations must snapshot inputs before returning,
-// honor Meta.Context for admission/Request, and join consumers during Stop.
+// honor the Context for admission/Request, and join consumers during Stop.
 // A module uses Host.Services in Setup and Host.InvokeLocalService on delivery.
 // Subscription routing and group delivery belong entirely to the implementation,
 // not the caller or host. Notify publishes a notification; the receiving
@@ -30,11 +30,11 @@ var (
 // Neither Dispatch nor Notify requires durable transport or a sender-side catalog
 // of recipients. An external hook never uses the built-in memory task executor.
 type BusHook interface {
-	Request(*Meta, string, Map) (Map, Res)
-	Broadcast(*Meta, string, Map) error
-	Dispatch(*Meta, string, Map) error
-	Enqueue(*Meta, string, Map) error
-	Notify(*Meta, string, Map) error
+	Request(*Context, string, Map) (Map, Res)
+	Broadcast(*Context, string, Map) error
+	Dispatch(*Context, string, Map) error
+	Enqueue(*Context, string, Map) error
+	Notify(*Context, string, Map) error
 }
 
 // ServiceInfo describes a local service for a transport to bind subscriptions.
@@ -47,7 +47,7 @@ type ServiceInfo struct {
 }
 
 // BusDelivery lets a transport restore a request/task identity and queue attempt
-// at the Host boundary without exposing writable Meta identity fields.
+// at the Host boundary without exposing writable Context identity fields.
 type BusDelivery struct {
 	ID      string
 	Attempt int
@@ -110,7 +110,7 @@ var bus busController
 
 // prepare runs after registration and before module Setup. Only the selected
 // implementation is allocated.
-func (b *busController) prepare(rt *Runtime, modules []Module) error {
+func (b *busController) prepare(rt *process, modules []Module) error {
 	b.stop()
 	for _, item := range serviceCatalog() {
 		for _, delay := range item.Retry {
@@ -171,7 +171,7 @@ func (b *busController) stop() {
 	}
 }
 
-func (b *busController) acquire(meta *Meta) (BusHook, *Meta, func(), error) {
+func (b *busController) acquire(meta *Context) (BusHook, *Context, func(), error) {
 	b.mu.Lock()
 	if !b.ready {
 		b.mu.Unlock()
@@ -180,7 +180,7 @@ func (b *busController) acquire(meta *Meta) (BusHook, *Meta, func(), error) {
 	hook, lifetime := b.hook, b.ctx
 	b.active.Add(1)
 	b.mu.Unlock()
-	ctx, cancel := context.WithCancel(meta.Context())
+	ctx, cancel := context.WithCancel(meta.std())
 	stop := context.AfterFunc(lifetime, cancel)
 	if err := lifetime.Err(); err != nil {
 		cancel()
@@ -190,7 +190,7 @@ func (b *busController) acquire(meta *Meta) (BusHook, *Meta, func(), error) {
 		done()
 		return nil, nil, nil, err
 	}
-	return hook, copyBusMeta(meta, ctx, false), done, nil
+	return hook, copyBusContext(meta, ctx, false), done, nil
 }
 
 // Request always uses the selected BUS, even if a local Method has this name.
@@ -198,7 +198,7 @@ func Request(name string, values ...Map) (Map, Res) {
 	return requestBus(nil, name, busValue(values))
 }
 
-func requestBus(meta *Meta, name string, value Map) (Map, Res) {
+func requestBus(meta *Context, name string, value Map) (Map, Res) {
 	hook, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return nil, ErrorResult(err)
@@ -207,7 +207,7 @@ func requestBus(meta *Meta, name string, value Map) (Map, Res) {
 	return hook.Request(snapshot, name, cloneConfigMap(value))
 }
 
-func (m *Meta) Request(name string, values ...Map) Map {
+func (m *Context) Request(name string, values ...Map) Map {
 	data, result := requestBus(m, name, busValue(values))
 	m.result = result
 	return data
@@ -223,17 +223,17 @@ func Enqueue(name string, values ...Map) error {
 	return sendBus(nil, "enqueue", name, busValue(values))
 }
 
-func (m *Meta) Broadcast(name string, values ...Map) error {
+func (m *Context) Broadcast(name string, values ...Map) error {
 	return sendBus(m, "broadcast", name, busValue(values))
 }
-func (m *Meta) Dispatch(name string, values ...Map) error {
+func (m *Context) Dispatch(name string, values ...Map) error {
 	return sendBus(m, "dispatch", name, busValue(values))
 }
-func (m *Meta) Enqueue(name string, values ...Map) error {
+func (m *Context) Enqueue(name string, values ...Map) error {
 	return sendBus(m, "enqueue", name, busValue(values))
 }
 
-func sendBus(meta *Meta, mode, name string, value Map) error {
+func sendBus(meta *Context, mode, name string, value Map) error {
 	hook, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return err
@@ -258,18 +258,21 @@ func busValue(values []Map) Map {
 }
 
 // Attempt is 1-based for Enqueue and Notify tasks, and zero for other calls.
-func (m *Meta) Attempt() int {
+func (m *Context) Attempt() int {
 	if m == nil {
 		return 0
 	}
 	return m.attempt
 }
 
-func copyBusMeta(meta *Meta, ctx context.Context, newID bool) *Meta {
-	if meta == nil {
-		return NewMeta().WithContext(ctx)
+// copyBusContext starts a separate request for a BUS delivery, carrying the
+// caller's identity, trace and Token but not its outcome or write count.
+func copyBusContext(meta *Context, ctx context.Context, newID bool) *Context {
+	if meta == nil || meta.request == nil {
+		return NewContext(ctx)
 	}
-	copy := *meta
+	copy := &Context{own: *meta.request}
+	copy.request = &copy.own
 	copy.ctx, copy.result = ctx, nil
 	copy.tokenData.Payload = cloneConfigMap(meta.tokenData.Payload)
 	if newID || copy.id == "" {
@@ -280,5 +283,5 @@ func copyBusMeta(meta *Meta, ctx context.Context, newID bool) *Meta {
 	}
 	copy.writes = 0
 	copy.attempt = 0
-	return &copy
+	return copy
 }

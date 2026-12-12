@@ -29,7 +29,7 @@ func runLoading(ctx *Context, loading Loading) bool {
 		}
 		value, ok := ctx.Args[valueKey]
 		if !ok {
-			value, ok = ctx.Value[valueKey]
+			value, ok = ctx.Input[valueKey]
 		}
 		if value == nil && loader.Required {
 			if loader.Empty != nil {

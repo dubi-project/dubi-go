@@ -1,6 +1,7 @@
 package dubi
 
 import (
+	"context"
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -14,10 +15,10 @@ func TestServiceListenRegistrationAndInvocation(t *testing.T) {
 	}
 	mail := &Service{Name: "Welcome", Listen: "user.created", Action: action}
 	implicit := &Service{Action: action}
-	rt.Register("mail.welcome", mail)
-	rt.Register("account.initialize", Service{Listen: "user.created", Action: action})
-	rt.Register("default.value", Service{Action: action})
-	rt.Register("default.pointer", implicit)
+	Register("mail.welcome", mail)
+	Register("account.initialize", Service{Listen: "user.created", Action: action})
+	Register("default.value", Service{Action: action})
+	Register("default.pointer", implicit)
 	if err := rt.Run(""); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestServiceListenRegistrationAndInvocation(t *testing.T) {
 	if implicit.Listen != "" || mail.Listen != "user.created" || mail.Name != "Welcome" {
 		t.Fatal("loading changed the caller's service definitions")
 	}
-	if _, _, found := (moduleHost{}).InvokeLocalService(NewMeta(), "user.created", nil); found {
+	if _, _, found := (moduleHost{}).InvokeLocalService(NewContext(context.Background()), "user.created", nil); found {
 		t.Fatal("local execution treated a subscription listen as a registration name")
 	}
 	if data, result := Invoke("user.created"); data != nil || result == nil || result.OK() {
@@ -53,12 +54,12 @@ func TestServiceListenRegistrationAndInvocation(t *testing.T) {
 
 func TestServiceListenReplacementAndProfile(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("mail.welcome", Service{Listen: "old.listen"})
-	rt.Register("mail.welcome", &Service{Listen: "user.created", Action: func(*Context) Map {
+	Register("mail.welcome", Service{Listen: "old.listen"})
+	Register("mail.welcome", &Service{Listen: "user.created", Action: func(*Context) Map {
 		return Map{"replacement": true}
 	}})
-	rt.Register("account.initialize", Service{Listen: "user.created"})
-	rt.Register("mail", Profile{Include: []string{"core:service:mail.*"}})
+	Register("account.initialize", Service{Listen: "user.created"})
+	Register("mail", Profile{Include: []string{"core:service:mail.*"}})
 	if err := rt.Run("mail"); err != nil {
 		t.Fatal(err)
 	}

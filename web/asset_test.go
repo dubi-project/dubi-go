@@ -40,10 +40,10 @@ func TestEmbeddedStaticFiles(t *testing.T) {
 					ctx.Next()
 				}}}
 			}
-			server := newServerState(ServerConfig{
-				Name: defaultServerName, Static: "public",
+			server := newServerState(Config{
+				Static:   "public",
 				Settings: Map{"cache_control": "public, max-age=60"},
-			}, map[string]struct{}{defaultServerName: {}})
+			}, nil)
 			if err := server.register(map[string]Router{
 				"route": {Uri: "/index.html", Method: http.MethodPost, Action: func(ctx *Context) { ctx.Text("route") }},
 			}, filters, nil); err != nil {
@@ -114,7 +114,7 @@ func TestStaticAssetPrecedenceAndDiskFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	server := newServerState(ServerConfig{Name: defaultServerName, Static: "public"}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{Static: "public"}, nil)
 	if err := server.register(nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +134,10 @@ func TestStaticAssetsBySite(t *testing.T) {
 		"public/index.html": {Data: []byte("www")},
 		"admin/index.html":  {Data: []byte("adm")},
 	})
-	server := newServerState(ServerConfig{
-		Name: defaultServerName, Static: "public",
-		Sites: map[string]SiteConfig{
-			"www":   {Domains: []string{"www.example.test"}},
-			"admin": {Domains: []string{"admin.example.test"}, Static: "admin"},
-		},
-	}, map[string]struct{}{defaultServerName: {}})
+	server := newServerState(Config{Static: "public"}, map[string]Site{
+		"www":   {},
+		"admin": {Static: "admin"},
+	})
 	if err := server.register(nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}

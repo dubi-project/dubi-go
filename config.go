@@ -20,7 +20,7 @@ var configFileNames = []string{
 
 // loadConfig loads the local startup configuration. A future Dubi Config
 // Center source can be merged here without changing module configuration.
-func (rt *Runtime) loadConfig() error {
+func (rt *process) loadConfig() error {
 	fileConfig, err := loadConfigFile()
 	if err != nil {
 		return err

@@ -25,6 +25,8 @@ type fakeDubi struct {
 	cachebases map[string]string // key -> id
 	// failNext makes the next n writes commit but answer outcome_unknown.
 	failNext int
+	// tick is the next logical Snowflake position leased by /v1/ids.
+	tick uint64
 }
 
 type fakeEntry struct {
@@ -41,7 +43,7 @@ func newFakeDubi(t *testing.T) *fakeDubi {
 }
 
 // connect points the default Runtime at the fake server.
-func (f *fakeDubi) connect(t *testing.T) *Runtime {
+func (f *fakeDubi) connect(t *testing.T) *process {
 	rt := testRuntime(WithEndpoint(f.server.URL), WithToken("good-token"))
 	rt.mu.Lock()
 	rt.bootstrap.CA = f.ca
@@ -67,6 +69,20 @@ func (f *fakeDubi) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.URL.Path == "/v1/ids" {
+		var in struct {
+			Count uint64 `json:"count"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Count == 0 || in.Count > 2048 {
+			f.fail(w, 400, "invalid_request")
+			return
+		}
+		tick := f.tick + 1<<20
+		f.tick += in.Count
+		first := tick>>8<<22 | 9<<8 | tick&0xff // worker 9
+		f.reply(w, 200, map[string]any{"first": strconv.FormatUint(first, 36), "count": in.Count})
+		return
+	}
 	q := r.URL.Query()
 	space := q.Get("cachebase_id")
 	id := r.Header.Get("Dubi-Request-ID")

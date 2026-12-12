@@ -59,7 +59,7 @@ func TestConnectFailsFast(t *testing.T) {
 func TestCacheWithoutConnection(t *testing.T) {
 	testRuntime()
 	t.Cleanup(Reset)
-	cache := NewMeta().Cache()
+	cache := NewContext(context.Background()).Cache()
 	if cache.Write("k", 1) || cache.Result().Status() != "dubi.not_connected" {
 		t.Fatalf("offline write = %v", cache.Result().Status())
 	}
@@ -68,7 +68,7 @@ func TestCacheWithoutConnection(t *testing.T) {
 func TestCacheReadWriteRoundTrip(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewMeta().Cache()
+	cache := NewContext(context.Background()).Cache()
 	value := Map{"id": int64(9007199254740993), "name": "alice", "tags": []any{"a", int64(2)}, "ratio": 0.5}
 	if !cache.Write("user:1", value) {
 		t.Fatal(cache.Result())
@@ -97,7 +97,7 @@ func TestCacheReadWriteRoundTrip(t *testing.T) {
 func TestCacheConditionalWrites(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewMeta().Cache()
+	cache := NewContext(context.Background()).Cache()
 	if !cache.Create("lock", "a") {
 		t.Fatal(cache.Result())
 	}
@@ -119,7 +119,7 @@ func TestCacheConditionalWrites(t *testing.T) {
 func TestCacheOutcomeUnknownResendsSameRequest(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewMeta().Cache()
+	cache := NewContext(context.Background()).Cache()
 	f.mu.Lock()
 	f.failNext = 3 // every automatic attempt answers outcome_unknown
 	f.mu.Unlock()
@@ -153,8 +153,8 @@ func TestCacheOutcomeUnknownResendsSameRequest(t *testing.T) {
 func TestCacheWriteIDsAreDistinctAcrossBusCopies(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	parent := NewMeta()
-	child := copyBusMeta(parent, context.Background(), false)
+	parent := NewContext(context.Background())
+	child := copyBusContext(parent, context.Background(), false)
 	parent.Cache().Write("a", 1)
 	child.Cache().Write("b", 2)
 	parent.Cache().Write("c", 3)
@@ -174,7 +174,7 @@ func TestCacheWriteIDsAreDistinctAcrossBusCopies(t *testing.T) {
 func TestNamedCachebase(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	if !meta.Cache("sessions").Write("s1", "x") {
 		t.Fatal("named Cachebase write failed")
 	}
@@ -190,5 +190,5 @@ func TestNamedCachebase(t *testing.T) {
 	}
 }
 
-// Capabilities must stay reachable from every ctx that embeds Meta.
+// Capabilities must stay reachable from every ctx that embeds Context.
 var _ = (*Context).Cache

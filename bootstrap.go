@@ -20,22 +20,22 @@ type Bootstrap struct {
 	caErr error
 }
 
-func WithEndpoint(endpoint string) RuntimeOption {
-	return func(rt *Runtime) {
+func WithEndpoint(endpoint string) Option {
+	return func(rt *process) {
 		if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
 			rt.bootstrap.Endpoints = []string{endpoint}
 		}
 	}
 }
 
-func WithEndpoints(endpoints ...string) RuntimeOption {
-	return func(rt *Runtime) {
+func WithEndpoints(endpoints ...string) Option {
+	return func(rt *process) {
 		rt.bootstrap.Endpoints = cleanEndpoints(endpoints)
 	}
 }
 
-func WithToken(token string) RuntimeOption {
-	return func(rt *Runtime) { rt.bootstrap.Token = strings.TrimSpace(token) }
+func WithToken(token string) Option {
+	return func(rt *process) { rt.bootstrap.Token = strings.TrimSpace(token) }
 }
 
 // defaultBootstrap reads --dubi-endpoint/--dubi-token or DUBI_ENDPOINT /

@@ -10,24 +10,30 @@ import (
 )
 
 type routeInfo struct {
-	name   string
-	uri    string
-	server string
-	site   string
+	name string
+	uri  string
+	site string
 }
 
 type routeRegistry struct {
-	config ServerConfig
+	config Config
+	hosts  siteHosts
 	routes map[string]routeInfo
 }
 
-func newRouteRegistry(config ServerConfig) *routeRegistry {
-	return &routeRegistry{config: config, routes: make(map[string]routeInfo)}
+func newRouteRegistry(config Config, hosts siteHosts) *routeRegistry {
+	return &routeRegistry{config: config, hosts: hosts, routes: make(map[string]routeInfo)}
 }
 
 func (r *routeRegistry) add(original, compiled, route, uri, site string) {
-	info := routeInfo{name: route, uri: uri, server: r.config.Name, site: site}
-	for _, key := range []string{original, compiled, route} {
+	info := routeInfo{name: route, uri: uri, site: site}
+	keys := []string{original, compiled, route}
+	if site != "" {
+		// "*.index" registers "index" in every Site: each answers to its
+		// own "<site>.index".
+		keys = append([]string{site + "." + route}, keys...)
+	}
+	for _, key := range keys {
 		key = strings.ToLower(strings.TrimSpace(key))
 		if key != "" {
 			if _, exists := r.routes[key]; exists {
@@ -98,13 +104,13 @@ func (r *routeRegistry) siteURL(ctx *Context, site, path string, options ...Map)
 	if len(options) > 0 && options[0] != nil {
 		values = options[0]
 	}
-	info := routeInfo{server: r.config.Name, site: strings.ToLower(strings.TrimSpace(site))}
+	info := routeInfo{site: strings.ToLower(strings.TrimSpace(site))}
 	return r.siteURLForInfo(ctx, info, path, values)
 }
 
 func (r *routeRegistry) siteURLForInfo(ctx *Context, info routeInfo, path string, options Map) string {
 	scheme := "http"
-	if ctx.HTTP.Request != nil && ctx.HTTP.Request.TLS != nil {
+	if ctx.secure || ctx.HTTP.Request != nil && ctx.HTTP.Request.TLS != nil {
 		scheme = "https"
 	}
 	if value, ok := options["[ssl]"].(bool); ok && value {
@@ -130,55 +136,47 @@ func (r *routeRegistry) siteURLForInfo(ctx *Context, info routeInfo, path string
 	return scheme + "://" + host + path
 }
 
+// hostFor returns the host of a Site as seen by the client. The current
+// Site keeps the request host. Another Site replaces the host label that
+// selected the current Site, or is prepended when the Default Site answered:
+// from admin.example.com, "www" is www.example.com; from example.com, "admin"
+// is admin.example.com. The request port is kept. Without a request host the
+// listener address is used, with the Site as a localhost subdomain.
 func (r *routeRegistry) hostFor(ctx *Context, site string) string {
-	if site == "" || site == ctx.Site {
-		if ctx.Host != "" {
+	if ctx.Host != "" {
+		if site == "" || site == ctx.Site {
 			return normalizeURLHost(ctx.Host)
 		}
-	}
-	if site != "" {
-		if config, ok := r.config.Sites[site]; ok {
-			domains, automatic := effectiveSiteDomains(r.config, site, config)
-			if automatic {
-				if host := automaticSiteHost(ctx, site); host != "" {
-					return host
-				}
-			}
-			for _, host := range domains {
-				if host != "" && !strings.Contains(host, "*") {
-					return addPort(host, r.config.Port)
-				}
-			}
-		}
-	}
-	for _, domain := range r.config.Domains {
-		if domain != "" && !strings.Contains(domain, "*") {
-			return addPort(domain, r.config.Port)
+		if host := r.siteHost(ctx.Host, site); host != "" {
+			return host
 		}
 	}
 	host := r.config.Host
 	if host == "" || host == "0.0.0.0" || host == "::" {
-		if ctx.Host != "" {
-			return normalizeURLHost(ctx.Host)
-		}
 		host = "localhost"
 	}
-	return addPort(host, r.config.Port)
+	if site != "" && net.ParseIP(host) == nil {
+		host = site + "." + host
+	}
+	port := r.config.Port
+	if port == 0 {
+		port = DefaultPort
+	}
+	return addPort(host, port)
 }
 
-// automaticSiteHost changes only the current Site's prefix. The remaining
-// domain and external request port are retained, without guessing a public
-// suffix or replacing it with the listener's internal port.
-func automaticSiteHost(ctx *Context, site string) string {
-	host := normalizeHostPattern(ctx.Host)
-	if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
+func (r *routeRegistry) siteHost(rawHost, site string) string {
+	labels := hostLabels(rawHost)
+	if len(labels) == 0 {
 		return ""
 	}
-	if prefix := strings.ToLower(ctx.Site) + "."; ctx.Site != "" && strings.HasPrefix(host, prefix) {
-		host = strings.TrimPrefix(host, prefix)
+	if _, index, _ := r.hosts.match(rawHost); index >= 0 {
+		labels[index] = site
+	} else {
+		labels = append([]string{site}, labels...)
 	}
-	host = strings.ToLower(site) + "." + host
-	if _, port, err := net.SplitHostPort(ctx.Host); err == nil {
+	host := strings.Join(labels, ".")
+	if _, port, err := net.SplitHostPort(strings.TrimSpace(rawHost)); err == nil {
 		return net.JoinHostPort(host, port)
 	}
 	return host

@@ -9,7 +9,7 @@ import (
 
 func TestRuntimeCodecIsolatedAndBuiltInJSON(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("upper", Codec{
+	Register("upper", Codec{
 		Encode: func(value Any) (Any, error) { return []byte(value.(string)), nil },
 		Decode: func(value Any, _ Any) (Any, error) { return value, nil },
 	})
@@ -33,7 +33,7 @@ func TestRuntimeCodecIsolatedAndBuiltInJSON(t *testing.T) {
 	if err != nil || string(encoded) != "hello" {
 		t.Fatalf("custom codec = %q, %v", encoded, err)
 	}
-	meta := NewMeta()
+	meta := NewContext(context.Background())
 	encoded, err = meta.Marshal("upper", "from-meta")
 	if err != nil || string(encoded) != "from-meta" {
 		t.Fatalf("meta codec = %q, %v", encoded, err)
@@ -42,14 +42,14 @@ func TestRuntimeCodecIsolatedAndBuiltInJSON(t *testing.T) {
 
 func TestRuntimeCodecUsesProcessRegistry(t *testing.T) {
 	rt := testRuntime()
-	rt.Register("label", Codec{
+	Register("label", Codec{
 		Encode: func(value Any) (Any, error) { return []byte("first:" + value.(string)), nil },
 	})
 	if err := rt.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	defer rt.Close(context.Background())
-	value, err := NewMeta().Marshal("label", "value")
+	value, err := NewContext(context.Background()).Marshal("label", "value")
 	if err != nil || string(value) != "first:value" {
 		t.Fatalf("process codec = %q, %v", value, err)
 	}

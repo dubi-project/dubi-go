@@ -41,8 +41,8 @@ func TestBusHookSubscriptionBindsServiceForTaskAttempts(t *testing.T) {
 	for _, name := range []string{"mail.a", "mail.b"} {
 		Register(name, Service{Listen: "remote.created", Group: "mail", Retry: []time.Duration{0}, Action: func(ctx *Context) Res {
 			calls++
-			if ctx.Name != "mail.b" || ctx.Id() != "incoming-task" || ctx.Attempt() != calls || ctx.Value["id"] != "42" {
-				t.Errorf("subscription binding changed: name=%s id=%s attempt=%d value=%v", ctx.Name, ctx.Id(), ctx.Attempt(), ctx.Value)
+			if ctx.Name != "mail.b" || ctx.Id() != "incoming-task" || ctx.Attempt() != calls || ctx.Input["id"] != "42" {
+				t.Errorf("subscription binding changed: name=%s id=%s attempt=%d value=%v", ctx.Name, ctx.Id(), ctx.Attempt(), ctx.Input)
 			}
 			if calls == 1 {
 				return Retry

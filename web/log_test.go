@@ -23,7 +23,7 @@ func captureListenerLog(t *testing.T) *bytes.Buffer {
 
 func TestWebStartupLogsActualListeningAddress(t *testing.T) {
 	output := captureListenerLog(t)
-	server := newServerState(ServerConfig{Name: "public", Host: "127.0.0.1", Port: freePort(t)}, map[string]struct{}{"public": {}})
+	server := newServerState(Config{Host: "127.0.0.1", Port: freePort(t)}, nil)
 	if err := server.register(map[string]Router{
 		"public.index": {Uri: "/", Action: func(ctx *Context) { ctx.Text("ready") }},
 	}, nil, nil); err != nil {
@@ -45,7 +45,7 @@ func TestWebStartupLogsActualListeningAddress(t *testing.T) {
 	if readErr != nil || response.StatusCode != http.StatusOK || string(body) != "ready" {
 		t.Fatalf("listener unavailable: status=%d body=%q error=%v", response.StatusCode, body, readErr)
 	}
-	for _, expected := range []string{`dubi web: listening server="public"`, "url=http://" + address, "sites=0"} {
+	for _, expected := range []string{`dubi web: listening`, "url=http://" + address, "sites=0"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Fatalf("listener log missing %q: %s", expected, output)
 		}
@@ -70,7 +70,7 @@ func TestFailedBindDoesNotLogListening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newServerState(ServerConfig{Name: "occupied", Host: "127.0.0.1", Port: port}, nil)
+	server := newServerState(Config{Host: "127.0.0.1", Port: port}, nil)
 	if err := server.open(); err == nil {
 		defer server.close(context.Background())
 		t.Fatal("occupied address opened successfully")
