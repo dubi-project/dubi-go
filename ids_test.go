@@ -14,7 +14,7 @@ func TestNextIDLeasesClusterIDs(t *testing.T) {
 	seen := map[int64]bool{}
 	for i := 0; i < 600; i++ {
 		id, err := NextID(ctx)
-		if err != nil || id <= 0 || seen[id] || id>>8&(1<<14-1) != 9 {
+		if err != nil || id <= 0 || seen[id] || id>>10&(1<<11-1) != 9 {
 			t.Fatalf("NextID = %d, %v", id, err)
 		}
 		seen[id] = true
@@ -23,11 +23,15 @@ func TestNextIDLeasesClusterIDs(t *testing.T) {
 	if n, perr := strconv.ParseInt(id36, 36, 64); err != nil || perr != nil || seen[n] {
 		t.Fatalf("NextID36 = %q, %v", id36, err)
 	}
+	id16, err := NextID16(ctx)
+	if n, perr := strconv.ParseInt(id16, 16, 64); err != nil || perr != nil || len(id16) != 16 || seen[n] {
+		t.Fatalf("NextID16 = %q, %v", id16, err)
+	}
 	// Once a block is at hand, request IDs are cluster IDs too.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		id := NewContext(context.Background()).Id()
-		if n, err := strconv.ParseInt(id, 36, 64); err == nil && n>>8&(1<<14-1) == 9 {
+		if n, err := strconv.ParseInt(id, 16, 64); err == nil && len(id) == 16 && n>>10&(1<<11-1) == 9 {
 			break
 		}
 		if time.Now().After(deadline) {

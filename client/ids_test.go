@@ -42,8 +42,8 @@ func (s *idServer) client(t *testing.T, random bool) *Client {
 		s.sizes.Store(count, true)
 		end := s.tick.Add(uint64(count))
 		tick := end - uint64(count) + 1<<20
-		first := tick>>8<<22 | 5<<8 | tick&0xff
-		_, _ = io.WriteString(w, `{"first":"`+strconv.FormatUint(first, 36)+`","count":`+strconv.Itoa(count)+`}`)
+		first := tick>>idSequenceBits<<(idWorkerBits+idSequenceBits) | 5<<idSequenceBits | tick&(1<<idSequenceBits-1)
+		_, _ = io.WriteString(w, `{"first":"`+FormatID(int64(first))+`","count":`+strconv.Itoa(count)+`}`)
 	}))
 	t.Cleanup(server.Close)
 	c, err := New(Options{Endpoints: []string{server.URL}, Token: "tok", MaxAttempts: 1, RandomRequestIDs: random})
@@ -72,7 +72,7 @@ func TestNextIDIsUniqueAndLeasesInBlocks(t *testing.T) {
 					return
 				}
 				mu.Lock()
-				if id <= 0 || seen[id] || id>>8&(1<<14-1) != 5 {
+				if id <= 0 || seen[id] || id>>idSequenceBits&(1<<idWorkerBits-1) != 5 {
 					t.Errorf("bad or repeated ID %d", id)
 				}
 				seen[id] = true
@@ -91,17 +91,21 @@ func TestNextIDIsUniqueAndLeasesInBlocks(t *testing.T) {
 	if n, perr := strconv.ParseInt(id36, 36, 64); err != nil || perr != nil || seen[n] {
 		t.Fatalf("NextID36 = %q, %v", id36, err)
 	}
+	id16, err := c.NextID16(ctx)
+	if n, perr := strconv.ParseInt(id16, 16, 64); err != nil || perr != nil || len(id16) != 16 || seen[n] {
+		t.Fatalf("NextID16 = %q, %v", id16, err)
+	}
 }
 
 func TestBlockValueCrossesSequenceIntoTime(t *testing.T) {
 	// The last sequence slot of a millisecond is followed by the first of the
 	// next one; the worker bits stay in place.
-	first := int64(7<<22 | 3<<8 | 255)
+	first := int64(7<<(idWorkerBits+idSequenceBits) | 3<<idSequenceBits | (1<<idSequenceBits - 1))
 	b := idBlock{first: first, count: 2}
-	if b.value(0) != first || b.value(1) != 8<<22|3<<8 {
+	if b.value(0) != first || b.value(1) != 8<<(idWorkerBits+idSequenceBits)|3<<idSequenceBits {
 		t.Fatalf("values = %x %x", b.value(0), b.value(1))
 	}
-	if !b.valid() || (idBlock{first: 7 << 22, count: 1}).valid() {
+	if !b.valid() || (idBlock{first: 7 << (idWorkerBits + idSequenceBits), count: 1}).valid() {
 		t.Fatal("a block from worker 0 must be rejected")
 	}
 }
@@ -121,7 +125,7 @@ func TestRequestIDsComeFromLeasesWithoutWaiting(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.HasPrefix(o.requestID, "r-") {
-			if _, err := strconv.ParseInt(o.requestID, 36, 64); err != nil || !ValidRequestID(o.requestID) {
+			if _, err := strconv.ParseInt(o.requestID, 16, 64); err != nil || !ValidRequestID(o.requestID) {
 				t.Fatalf("request ID %q", o.requestID)
 			}
 			break

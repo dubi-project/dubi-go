@@ -2,13 +2,14 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
 )
 
 // Cluster IDs are DUBI's Snowflake IDs: positive 63-bit integers, unique
-// across the cluster, written in lowercase base 36 where a string is needed.
+// across the cluster, written as 16 lowercase hex digits where a string is needed.
 // The client leases blocks of them and hands them out locally, so an ID
 // normally costs no request. IDs are opaque: they increase within one lease
 // but are not timestamps and carry no order across processes.
@@ -16,9 +17,9 @@ import (
 const idsPath = "/v1/ids"
 
 const (
-	idWorkerBits   = 14
-	idSequenceBits = 8
-	idMaxTick      = 1<<(41+idSequenceBits) - 1
+	idWorkerBits   = 11
+	idSequenceBits = 10
+	idMaxTick      = 1<<(42+idSequenceBits) - 1
 	idMaxLease     = 2048
 	idFirstLease   = 256
 )
@@ -29,8 +30,21 @@ func (c *Client) NextID(ctx context.Context) (int64, error) {
 	return c.ids.next(ctx, c)
 }
 
-// NextID36 returns a cluster Snowflake ID in lowercase base 36, the form DUBI
-// uses for IDs in its API.
+// NextID16 returns a cluster Snowflake ID as 16 lowercase hex digits, zero
+// padded: the form DUBI uses for IDs in its API.
+func (c *Client) NextID16(ctx context.Context) (string, error) {
+	id, err := c.NextID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return FormatID(id), nil
+}
+
+// FormatID writes a Snowflake ID the way DUBI does: 16 lowercase hex digits.
+func FormatID(id int64) string { return fmt.Sprintf("%016x", uint64(id)) }
+
+// NextID36 returns a cluster Snowflake ID in lowercase base 36, for callers
+// that want the shorter form. DUBI's own IDs use NextID16.
 func (c *Client) NextID36(ctx context.Context) (string, error) {
 	id, err := c.NextID(ctx)
 	if err != nil {
@@ -51,7 +65,7 @@ func (c *Client) TryNextID() (int64, bool) {
 func (c *Client) requestID() string {
 	if !c.randomIDs {
 		if id, ok := c.TryNextID(); ok {
-			return strconv.FormatInt(id, 36)
+			return FormatID(id)
 		}
 	}
 	return NewRequestID()
@@ -194,9 +208,9 @@ func (c *Client) leaseIDs(ctx context.Context, count uint32) (idBlock, error) {
 	if err := c.Do(ctx, Request{Method: "POST", Path: idsPath, Body: body}, &out); err != nil {
 		return idBlock{}, err
 	}
-	first, err := strconv.ParseInt(out.First, 36, 64)
-	block := idBlock{first: first, count: out.Count}
-	if err != nil || out.Count != count || !block.valid() {
+	first, err := strconv.ParseUint(out.First, 16, 63)
+	block := idBlock{first: int64(first), count: out.Count}
+	if err != nil || len(out.First) != 16 || out.Count != count || !block.valid() {
 		return idBlock{}, &Error{Code: CodeUnavailable, Message: "malformed ID lease"}
 	}
 	return block, nil

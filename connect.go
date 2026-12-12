@@ -118,7 +118,17 @@ func NextID(ctx context.Context) (int64, error) {
 	return id, nil
 }
 
-// NextID36 returns NextID in lowercase base 36, the form DUBI uses for IDs.
+// NextID16 returns NextID as 16 lowercase hex digits, the form DUBI uses for IDs.
+func NextID16(ctx context.Context) (string, error) {
+	id, err := NextID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return client.FormatID(id), nil
+}
+
+// NextID36 returns NextID in lowercase base 36, for callers that want the
+// shorter form. DUBI's own IDs use NextID16.
 func NextID36(ctx context.Context) (string, error) {
 	id, err := NextID(ctx)
 	if err != nil {
@@ -131,7 +141,7 @@ func NextID36(ctx context.Context) (string, error) {
 func leasedID() (string, bool) {
 	if conn := proc().link.ready.Load(); conn != nil {
 		if id, ok := conn.client.TryNextID(); ok {
-			return strconv.FormatInt(id, 36), true
+			return client.FormatID(id), true
 		}
 	}
 	return "", false

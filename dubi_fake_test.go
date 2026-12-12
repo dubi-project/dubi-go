@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dubi-project/dubi-go/client"
 )
 
 // fakeDubi is a minimal TLS stand-in for the DUBI API Gateway: identity and
@@ -79,8 +81,8 @@ func (f *fakeDubi) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		tick := f.tick + 1<<20
 		f.tick += in.Count
-		first := tick>>8<<22 | 9<<8 | tick&0xff // worker 9
-		f.reply(w, 200, map[string]any{"first": strconv.FormatUint(first, 36), "count": in.Count})
+		first := tick>>10<<21 | 9<<10 | tick&0x3ff // worker 9 (11 worker, 10 sequence bits)
+		f.reply(w, 200, map[string]any{"first": client.FormatID(int64(first)), "count": in.Count})
 		return
 	}
 	q := r.URL.Query()
