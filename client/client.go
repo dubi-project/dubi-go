@@ -43,6 +43,9 @@ type Options struct {
 	HTTPClient  *http.Client
 	MaxAttempts int           // per call, default 3
 	RetryDelay  time.Duration // default 250ms, doubled per attempt, at most 10s
+	// RandomRequestIDs generates write request IDs locally at random instead
+	// of from leased cluster IDs. NextID still leases. Mainly for tests.
+	RandomRequestIDs bool
 }
 
 // Client is safe for concurrent use.
@@ -56,6 +59,9 @@ type Client struct {
 
 	mu         sync.Mutex
 	cachebases map[string]string // Cachebase key -> ID
+
+	ids       idPool
+	randomIDs bool
 }
 
 // New validates o and returns a Client. It does not contact the server; call
@@ -106,7 +112,7 @@ func New(o Options) (*Client, error) {
 	}
 	// Never forward credentials or a write through a redirect.
 	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{endpoints: endpoints, token: o.Token, http: &h, attempts: o.MaxAttempts, delay: o.RetryDelay, cachebases: map[string]string{}}, nil
+	return &Client{endpoints: endpoints, token: o.Token, http: &h, attempts: o.MaxAttempts, delay: o.RetryDelay, cachebases: map[string]string{}, randomIDs: o.RandomRequestIDs}, nil
 }
 
 // FromEnv builds a Client from DUBI_ENDPOINT (comma-separated list allowed)

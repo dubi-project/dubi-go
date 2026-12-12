@@ -24,6 +24,7 @@ type options struct {
 	metadata    map[string]string
 	tags        map[string]string
 	fileVersion *string
+	gzip        bool
 }
 
 const (
@@ -37,12 +38,14 @@ const (
 	optMetadata
 	optTags
 	optFileVersion
+	optGzip
 )
 
 var optionNames = map[uint32]string{
 	optRequestID: "WithRequestID", optExpiry: "TTL/ExpiresAt", optIfAbsent: "IfAbsent",
 	optVersion: "IfVersion/IfRevision", optConsistency: "Consistency", optNoMemory: "NoMemoryCache",
 	optContentType: "ContentType", optMetadata: "Metadata", optTags: "Tags", optFileVersion: "FileVersion",
+	optGzip: "Gzip",
 }
 
 // WithRequestID sets the write's request ID instead of generating one. Use it
@@ -118,8 +121,14 @@ func FileVersion(version string) Option {
 	return func(o *options) { o.set |= optFileVersion; o.fileVersion = &version }
 }
 
-// collect applies opts and rejects any option outside allowed.
-func collect(opts []Option, allowed uint32) (options, error) {
+// Gzip compresses a Log append body when that makes it smaller.
+func Gzip() Option {
+	return func(o *options) { o.set |= optGzip; o.gzip = true }
+}
+
+// collect applies opts and rejects any option outside allowed. A write
+// without WithRequestID gets a request ID from the client.
+func (c *Client) collect(opts []Option, allowed uint32) (options, error) {
 	var o options
 	for _, opt := range opts {
 		if opt != nil {
@@ -140,7 +149,7 @@ func collect(opts []Option, allowed uint32) (options, error) {
 		return o, invalid("request ID must match [A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 	}
 	if o.requestID == "" {
-		o.requestID = NewRequestID()
+		o.requestID = c.requestID()
 	}
 	return o, nil
 }

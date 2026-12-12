@@ -240,14 +240,15 @@ func (c *Client) once(ctx context.Context, endpoint string, r Request, body io.R
 		return nil, false, 0
 	}
 	var problem struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code        string   `json:"code"`
+		Message     string   `json:"message"`
+		Suggestions []string `json:"suggestions"`
 	}
 	_ = json.Unmarshal(data, &problem)
 	if problem.Code == "" {
 		problem.Code = statusCode(response.StatusCode)
 	}
-	failure := &Error{Status: response.StatusCode, Code: canonicalCode(problem.Code), Message: problem.Message, body: data}
+	failure := &Error{Status: response.StatusCode, Code: canonicalCode(problem.Code), Message: problem.Message, Suggestions: problem.Suggestions, body: data}
 	retry := response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500
 	// A write answered with 5xx may have committed; 429 is admission control.
 	failure.Uncertain = failure.Code == CodeOutcomeUnknown || write && response.StatusCode >= 500

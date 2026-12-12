@@ -31,7 +31,7 @@ func (s *seen) record(r *http.Request) {
 
 func newTestClient(t *testing.T, endpoints ...string) *Client {
 	t.Helper()
-	c, err := New(Options{Endpoints: endpoints, Token: "tok", RetryDelay: time.Millisecond})
+	c, err := New(Options{RandomRequestIDs: true, Endpoints: endpoints, Token: "tok", RetryDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestMalformedSuccessIsUncertainForWrites(t *testing.T) {
 		_, _ = io.WriteString(w, `{"version":`)
 	}))
 	defer server.Close()
-	c, _ := New(Options{Endpoints: []string{server.URL}, Token: "tok", MaxAttempts: 1})
+	c, _ := New(Options{RandomRequestIDs: true, Endpoints: []string{server.URL}, Token: "tok", MaxAttempts: 1})
 	var out struct{ Version string }
 	err := c.Do(context.Background(), Request{Method: "PUT", Path: "/x", Body: 1, RequestID: "req-5"}, &out)
 	var failure *Error
@@ -202,7 +202,7 @@ func TestOptionsValidation(t *testing.T) {
 			t.Fatalf("New(%+v) = %v", o, err)
 		}
 	}
-	c, err := New(Options{Endpoints: []string{"node:7714"}, Token: "t"})
+	c, err := New(Options{RandomRequestIDs: true, Endpoints: []string{"node:7714"}, Token: "t"})
 	if err != nil || !strings.HasPrefix(c.Endpoints()[0], "https://node:7714") {
 		t.Fatalf("bare endpoint = %v, %v", c, err)
 	}

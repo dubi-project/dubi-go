@@ -60,7 +60,7 @@ func (w cacheEntryWire) entry(key string) *CacheEntry {
 // Get reads a key. A missing or expired key fails with ErrNotFound.
 // Options: Consistency, NoMemoryCache.
 func (k *Cache) Get(ctx context.Context, key string, opts ...Option) (*CacheEntry, error) {
-	o, err := collect(opts, optConsistency|optNoMemory)
+	o, err := k.c.collect(opts, optConsistency|optNoMemory)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ type cacheMutation struct {
 // existing TTL is replaced, not kept.
 // Options: TTL, ExpiresAt, IfAbsent, IfVersion, WithRequestID.
 func (k *Cache) Put(ctx context.Context, key string, value []byte, opts ...Option) (WriteResult, error) {
-	o, err := collect(opts, optExpiry|optIfAbsent|optVersion|optRequestID)
+	o, err := k.c.collect(opts, optExpiry|optIfAbsent|optVersion|optRequestID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -98,7 +98,7 @@ func (k *Cache) Put(ctx context.Context, key string, value []byte, opts ...Optio
 // Delete removes a key. Deleting a missing key succeeds with Deleted false.
 // Options: IfVersion, WithRequestID.
 func (k *Cache) Delete(ctx context.Context, key string, opts ...Option) (WriteResult, error) {
-	o, err := collect(opts, optVersion|optRequestID)
+	o, err := k.c.collect(opts, optVersion|optRequestID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -108,7 +108,7 @@ func (k *Cache) Delete(ctx context.Context, key string, opts ...Option) (WriteRe
 // ExpireAt sets an absolute expiry on an existing key; the zero time removes
 // the expiry. It never revives an expired key. Options: WithRequestID.
 func (k *Cache) ExpireAt(ctx context.Context, key string, at time.Time, opts ...Option) (WriteResult, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := k.c.collect(opts, optRequestID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -135,7 +135,7 @@ func (k *Cache) Expire(ctx context.Context, key string, ttl time.Duration, opts 
 // TTL returns the remaining lifetime, -1 for no expiry. A missing key fails
 // with ErrNotFound. Options: Consistency.
 func (k *Cache) TTL(ctx context.Context, key string, opts ...Option) (time.Duration, error) {
-	o, err := collect(opts, optConsistency)
+	o, err := k.c.collect(opts, optConsistency)
 	if err != nil {
 		return 0, err
 	}
@@ -163,7 +163,7 @@ type CounterResult struct {
 // Increment atomically adds delta and returns the new value. A missing key
 // starts from 0; an existing TTL is kept. Options: WithRequestID.
 func (k *Cache) Increment(ctx context.Context, key string, delta int64, opts ...Option) (CounterResult, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := k.c.collect(opts, optRequestID)
 	if err != nil {
 		return CounterResult{}, err
 	}
@@ -218,7 +218,7 @@ func (out cacheOutcome) err(requestID string) error {
 // GetMany reads up to 64 keys in order, duplicates kept. It is not a snapshot.
 // Options: Consistency, NoMemoryCache.
 func (k *Cache) GetMany(ctx context.Context, keys []string, opts ...Option) ([]CacheItem, error) {
-	o, err := collect(opts, optConsistency|optNoMemory)
+	o, err := k.c.collect(opts, optConsistency|optNoMemory)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +281,7 @@ func (k *Cache) PutMany(ctx context.Context, items []CachePut) ([]CacheWrite, er
 	for i := range items {
 		p := &items[i]
 		if p.RequestID == "" {
-			p.RequestID = NewRequestID()
+			p.RequestID = k.c.requestID()
 		}
 		if p.TTL > 0 && p.ExpiresAt.IsZero() {
 			p.ExpiresAt, p.TTL = time.Now().Add(p.TTL), 0
@@ -317,7 +317,7 @@ func (k *Cache) DeleteMany(ctx context.Context, items []CacheDelete) ([]CacheWri
 	ids := make([]string, len(items))
 	for i := range items {
 		if items[i].RequestID == "" {
-			items[i].RequestID = NewRequestID()
+			items[i].RequestID = k.c.requestID()
 		}
 		if !ValidRequestID(items[i].RequestID) {
 			return nil, invalid("item " + strconv.Itoa(i) + " has an invalid request ID")
@@ -461,7 +461,7 @@ type CachebaseResult struct {
 
 // CreateCachebase creates a named Cachebase. Options: WithRequestID.
 func (c *Client) CreateCachebase(ctx context.Context, key, name string, opts ...Option) (CachebaseResult, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := c.collect(opts, optRequestID)
 	if err != nil {
 		return CachebaseResult{}, err
 	}
@@ -517,7 +517,7 @@ func (k *Cache) Drop(ctx context.Context, version string, opts ...Option) (Cache
 }
 
 func (k *Cache) manage(ctx context.Context, method, op, version string, opts []Option) (CachebaseResult, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := k.c.collect(opts, optRequestID)
 	if err != nil {
 		return CachebaseResult{}, err
 	}

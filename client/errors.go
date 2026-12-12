@@ -53,10 +53,13 @@ var ErrNotResendable = errors.New("dubi: nothing to resend")
 
 // Error is a failed call.
 type Error struct {
-	Status    int    // HTTP status; 0 when no response was received
-	Code      string // public error code
-	Message   string
-	RequestID string // the write's request ID, empty for reads
+	Status  int    // HTTP status; 0 when no response was received
+	Code    string // public error code
+	Message string
+	// Suggestions are the server's hints for fixing the request, such as a
+	// corrected Log query.
+	Suggestions []string
+	RequestID   string // the write's request ID, empty for reads
 	// Uncertain means the write may have committed. It is set only for
 	// writes, and stays set until a definitive answer for the same ID.
 	Uncertain bool

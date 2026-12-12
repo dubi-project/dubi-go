@@ -34,6 +34,58 @@ res, err := c.Logbase("").Append(ctx, []any{map[string]any{"_msg": "started", "s
 page, err := c.Logbase("").Query(ctx, client.LogQuery{Query: `service:="api"`})
 ```
 
+## Cluster IDs
+
+Use the cluster's Snowflake IDs for business identifiers instead of random
+ones. The client leases them in blocks (`POST /v1/ids`) and hands them out
+locally, so an ID rarely costs a request.
+
+```go
+id, err := c.NextID(ctx)      // int64, unique across the cluster
+s, err := c.NextID36(ctx)     // "vi9b5yo8irk", the form DUBI APIs use
+n, ok := c.TryNextID()        // never waits; false when no block is at hand
+```
+
+Write request IDs come from the same leases when one is at hand, and fall
+back to random IDs otherwise; a write never waits for a lease.
+
+## Log
+
+`c.Logbase(name)` covers the whole Log API: append, query, analysis,
+background jobs, maintenance and alerts.
+
+```go
+lb := c.Logbase("")                                  // "default", created on first append
+res, err := lb.Append(ctx, records, client.Gzip())   // ≤1024 records, ≤1 MiB
+
+// Many small records: a background Writer batches them.
+w, _ := lb.NewWriter(client.WriterOptions{})
+receipt, err := w.Submit(ctx, event)                 // ErrBackpressure when the queue is full
+item, err := receipt.Wait(ctx)                       // durable once committed
+defer w.Close(ctx)                                   // flushes
+
+// Every page of a query, from one snapshot.
+pages := lb.QueryPages(client.LogQuery{Query: `level:="error"`, Start: time.Now().Add(-time.Hour)})
+defer pages.Close(ctx)                               // releases an unfinished cursor
+for pages.Next(ctx) {
+	for _, r := range pages.Page().Records { ... }
+}
+err = pages.Err()
+
+err = lb.ValidateQuery(ctx, q)                       // *Error.Suggestions may propose a fix
+agg, err := lb.Aggregate(ctx, client.LogAggregate{LogQuery: q, GroupBy: []string{"service"},
+	Metrics: []client.LogMetric{{Op: "count", As: "n"}}, Interval: time.Minute})
+job, err := lb.CreateExport(ctx, q, client.LogJobOptions{})  // then Job, ExportPart
+_, err = lb.SetRetention(ctx, 7*24*time.Hour)
+_, err = lb.PutAlertRule(ctx, client.LogAlertRule{Name: "errors", Query: `level:="error"`,
+	Enabled: true, Window: 5 * time.Minute, Every: time.Minute, Threshold: 10})
+```
+
+Reads that advance a cursor (Query, Export, Tail, Aggregate, Backlog, field
+discovery) are sent once and never retried automatically; every other read
+retries like any idempotent call. Log mutations carry a request ID and can be
+resent like any write.
+
 ## Errors and safe retries
 
 Every write has a request ID, generated unless `client.WithRequestID` sets

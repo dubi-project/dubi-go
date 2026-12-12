@@ -67,7 +67,7 @@ type BucketWrite struct {
 // CreateBucket creates a bucket. key is 1-63 ASCII letters or digits.
 // Options: WithRequestID.
 func (c *Client) CreateBucket(ctx context.Context, key, name string, opts ...Option) (BucketWrite, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := c.collect(opts, optRequestID)
 	if err != nil {
 		return BucketWrite{}, err
 	}
@@ -103,7 +103,7 @@ func (b *Bucket) Info(ctx context.Context) (BucketInfo, error) {
 
 // Drop deletes an empty bucket. revision is from Info. Options: WithRequestID.
 func (b *Bucket) Drop(ctx context.Context, revision string, opts ...Option) (BucketWrite, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := b.c.collect(opts, optRequestID)
 	if err != nil {
 		return BucketWrite{}, err
 	}
@@ -124,7 +124,7 @@ type uploadOptions struct {
 // or *bytes.Reader; any other io.Reader is sent once.
 // Options: ContentType, Metadata, Tags, IfAbsent, IfRevision, WithRequestID.
 func (b *Bucket) Put(ctx context.Context, file string, body io.Reader, opts ...Option) (FileWrite, error) {
-	o, err := collect(opts, optContentType|optMetadata|optTags|optIfAbsent|optVersion|optRequestID)
+	o, err := b.c.collect(opts, optContentType|optMetadata|optTags|optIfAbsent|optVersion|optRequestID)
 	if err != nil {
 		return FileWrite{}, err
 	}
@@ -158,7 +158,7 @@ type FileReader struct {
 
 // Get opens a file for reading. Options: FileVersion.
 func (b *Bucket) Get(ctx context.Context, file string, opts ...Option) (*FileReader, error) {
-	o, err := collect(opts, optFileVersion)
+	o, err := b.c.collect(opts, optFileVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (b *Bucket) Get(ctx context.Context, file string, opts ...Option) (*FileRea
 
 // Stat returns a file's description without its content. Options: FileVersion.
 func (b *Bucket) Stat(ctx context.Context, file string, opts ...Option) (FileInfo, error) {
-	o, err := collect(opts, optFileVersion)
+	o, err := b.c.collect(opts, optFileVersion)
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -192,7 +192,7 @@ func (b *Bucket) Stat(ctx context.Context, file string, opts ...Option) (FileInf
 // it permanently deletes that version.
 // Options: FileVersion, IfRevision, WithRequestID.
 func (b *Bucket) Delete(ctx context.Context, file string, opts ...Option) (FileWrite, error) {
-	o, err := collect(opts, optFileVersion|optVersion|optRequestID)
+	o, err := b.c.collect(opts, optFileVersion|optVersion|optRequestID)
 	if err != nil {
 		return FileWrite{}, err
 	}
@@ -250,7 +250,7 @@ type CopySource struct {
 // Copy copies src to file in this bucket.
 // Options: IfAbsent, IfRevision (of the target), WithRequestID.
 func (b *Bucket) Copy(ctx context.Context, file string, src CopySource, opts ...Option) (FileWrite, error) {
-	o, err := collect(opts, optIfAbsent|optVersion|optRequestID)
+	o, err := b.c.collect(opts, optIfAbsent|optVersion|optRequestID)
 	if err != nil {
 		return FileWrite{}, err
 	}
@@ -266,7 +266,7 @@ func (b *Bucket) Copy(ctx context.Context, file string, src CopySource, opts ...
 // Rename moves file to newFile, keeping its ID and history. revision is the
 // file's current revision. Options: WithRequestID.
 func (b *Bucket) Rename(ctx context.Context, file, newFile, revision string, opts ...Option) (FileWrite, error) {
-	o, err := collect(opts, optRequestID)
+	o, err := b.c.collect(opts, optRequestID)
 	if err != nil {
 		return FileWrite{}, err
 	}

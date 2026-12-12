@@ -50,7 +50,7 @@ func (f *flaky) server(t *testing.T) *Client {
 		_, _ = io.WriteString(w, f.answer)
 	}))
 	t.Cleanup(s.Close)
-	c, err := New(Options{Endpoints: []string{s.URL}, Token: "tok", MaxAttempts: 1})
+	c, err := New(Options{RandomRequestIDs: true, Endpoints: []string{s.URL}, Token: "tok", MaxAttempts: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestBatchWriteFailureIsUncertainAndResendable(t *testing.T) {
 }
 
 func TestOptionsAreCheckedPerCall(t *testing.T) {
-	c, _ := New(Options{Endpoints: []string{"https://example.invalid"}, Token: "t"})
+	c, _ := New(Options{RandomRequestIDs: true, Endpoints: []string{"https://example.invalid"}, Token: "t"})
 	ctx := context.Background()
 	if _, err := c.Cache().Get(ctx, "k", TTL(time.Hour)); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("TTL on Get = %v", err)

@@ -37,7 +37,7 @@ func (w configEntryWire) entry(key string) *ConfigEntry {
 
 // Get reads a key. A missing key fails with ErrNotFound. Options: Consistency.
 func (g *Config) Get(ctx context.Context, key string, opts ...Option) (*ConfigEntry, error) {
-	o, err := collect(opts, optConsistency)
+	o, err := g.c.collect(opts, optConsistency)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ type ConfigItem struct {
 // GetMany reads 1-64 keys in order, duplicates kept. It is not a snapshot.
 // Options: Consistency.
 func (g *Config) GetMany(ctx context.Context, keys []string, opts ...Option) ([]ConfigItem, error) {
-	o, err := collect(opts, optConsistency)
+	o, err := g.c.collect(opts, optConsistency)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ type ResolvedConfig struct {
 // Resolve merges the configuration layers of key, which must start with '/'.
 // Options: Consistency.
 func (g *Config) Resolve(ctx context.Context, key string, opts ...Option) (*ResolvedConfig, error) {
-	o, err := collect(opts, optConsistency)
+	o, err := g.c.collect(opts, optConsistency)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func (g *Config) Resolve(ctx context.Context, key string, opts ...Option) (*Reso
 
 // Put stores value. Options: IfAbsent, IfVersion, WithRequestID.
 func (g *Config) Put(ctx context.Context, key string, value []byte, opts ...Option) (WriteResult, error) {
-	o, err := collect(opts, optIfAbsent|optVersion|optRequestID)
+	o, err := g.c.collect(opts, optIfAbsent|optVersion|optRequestID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -134,7 +134,7 @@ func (g *Config) Put(ctx context.Context, key string, value []byte, opts ...Opti
 
 // Delete removes a key. Options: IfVersion, WithRequestID.
 func (g *Config) Delete(ctx context.Context, key string, opts ...Option) (WriteResult, error) {
-	o, err := collect(opts, optVersion|optRequestID)
+	o, err := g.c.collect(opts, optVersion|optRequestID)
 	if err != nil {
 		return WriteResult{}, err
 	}
