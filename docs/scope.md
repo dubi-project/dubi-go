@@ -27,6 +27,6 @@ func init() {
   Trigger 同名追加为多个监听器。
 
 `dubi.Lookup(name)` 返回该名称最近注册的普通组件；需要明确类型时，使用
-`dubi.LookupScope("data:table", name)` 按组件 Scope 和逻辑名称查找。
+模块通过 Mount 返回的 Host 用 `host.LookupScope("data:table", name)` 按组件 Scope 和逻辑名称查找。
 
 所有注册仍写入同一个全局 Registry，启动后受相同的冻结规则约束。

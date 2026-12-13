@@ -43,13 +43,13 @@ func TestMimesBulkRegistration(t *testing.T) {
 	Register(Mimes{"json": "application/test+json", "jpg": "image/jpeg"})
 	Register("json", Mime{"application/final+json"})
 	for name, want := range map[string]string{"json": "application/final+json", "jpg": "image/jpeg"} {
-		value, ok := LookupScope("basic:mime", name)
+		value, ok := (moduleHost{}).LookupScope("basic:mime", name)
 		mime, valid := value.(Mime)
 		if !ok || !valid || len(mime) != 1 || mime[0] != want {
 			t.Fatalf("registered MIME %s: %#v", name, value)
 		}
 	}
-	if _, ok := LookupScope("core:service", "jpg"); !ok {
+	if _, ok := (moduleHost{}).LookupScope("core:service", "jpg"); !ok {
 		t.Fatal("MIME registration overwrote a different component scope")
 	}
 	Register("selected", Profile{Include: []string{"core:service:*"}, Exclude: []string{"basic:mime:*"}})

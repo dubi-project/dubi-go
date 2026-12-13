@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/client"
 )
 
 func TestParseBootstrapZeroConfiguration(t *testing.T) {
@@ -59,94 +60,90 @@ func TestConnectFailsFast(t *testing.T) {
 func TestCacheWithoutConnection(t *testing.T) {
 	testRuntime()
 	t.Cleanup(Reset)
-	cache := NewContext(context.Background()).Cache()
-	if cache.Write("k", 1) || cache.Result().Status() != "dubi.not_connected" {
-		t.Fatalf("offline write = %v", cache.Result().Status())
+	_, err := NewContext(context.Background()).Cache.Put("k", []byte("1"))
+	var res Res
+	if !errors.As(err, &res) || res.Status() != "dubi.not_connected" {
+		t.Fatalf("offline write = %v", err)
 	}
 }
 
 func TestCacheReadWriteRoundTrip(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewContext(context.Background()).Cache()
-	value := Map{"id": int64(9007199254740993), "name": "alice", "tags": []any{"a", int64(2)}, "ratio": 0.5}
-	if !cache.Write("user:1", value) {
-		t.Fatal(cache.Result())
+	cache := NewContext(context.Background()).Cache
+	if _, err := cache.Put("user:1", []byte(`{"name":"alice"}`)); err != nil {
+		t.Fatal(err)
 	}
-	got, ok := cache.Read("user:1").(Map)
-	if !ok || got["id"] != int64(9007199254740993) || got["name"] != "alice" || got["ratio"] != 0.5 || got["tags"].([]any)[1] != int64(2) {
-		t.Fatalf("read = %#v", cache.Read("user:1"))
+	entry, err := cache.Get("user:1")
+	if err != nil || string(entry.Value) != `{"name":"alice"}` || entry.TTL != -1 {
+		t.Fatalf("get = %+v, %v", entry, err)
 	}
-	if cache.Read("missing") != nil || cache.Result().Fail() || cache.Exists("missing") {
-		t.Fatalf("miss must be nil and not a failure: %v", cache.Result())
+	if _, err := cache.Get("missing"); !errors.Is(err, client.ErrNotFound) {
+		t.Fatalf("miss = %v", err)
 	}
-	if !cache.Delete("user:1") || cache.Exists("user:1") {
-		t.Fatal("delete failed")
+	if r, err := cache.Delete("user:1"); err != nil || !r.Deleted {
+		t.Fatalf("delete = %+v, %v", r, err)
 	}
-	if n := cache.Increment("hits"); n != 1 {
-		t.Fatalf("increment = %d", n)
+	if _, err := cache.Get("user:1"); !errors.Is(err, client.ErrNotFound) {
+		t.Fatalf("deleted key = %v", err)
 	}
-	if n := cache.Increment("hits", 41); n != 42 || cache.Read("hits") != int64(42) {
-		t.Fatalf("increment = %d, read = %v", n, cache.Read("hits"))
+	if n, err := cache.Increment("hits", 1); err != nil || n.Value != 1 {
+		t.Fatalf("increment = %+v, %v", n, err)
 	}
-	if keys := cache.Keys("hi"); len(keys) != 1 || keys[0] != "hits" {
-		t.Fatalf("keys = %v", keys)
+	if n, err := cache.Increment("hits", 41); err != nil || n.Value != 42 {
+		t.Fatalf("increment = %+v, %v", n, err)
+	}
+	page, err := cache.List(client.ListOptions{Prefix: "hi"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Key != "hits" {
+		t.Fatalf("list = %+v, %v", page, err)
 	}
 }
 
 func TestCacheConditionalWrites(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewContext(context.Background()).Cache()
-	if !cache.Create("lock", "a") {
-		t.Fatal(cache.Result())
+	cache := NewContext(context.Background()).Cache
+	if _, err := cache.Put("lock", []byte("a"), client.IfAbsent()); err != nil {
+		t.Fatal(err)
 	}
-	if cache.Create("lock", "b") || cache.Result().Status() != "dubi.version_conflict" || cache.Result().Retriable() {
-		t.Fatalf("second create = %v retriable=%v", cache.Result().Status(), cache.Result().Retriable())
+	if _, err := cache.Put("lock", []byte("b"), client.IfAbsent()); !errors.Is(err, client.ErrVersionConflict) {
+		t.Fatalf("second create = %v", err)
 	}
-	entry := cache.Entry("lock")
-	if entry == nil || entry.Value != "a" || entry.TTL != -1 {
-		t.Fatalf("entry = %#v", entry)
+	entry, err := cache.Get("lock")
+	if err != nil || string(entry.Value) != "a" {
+		t.Fatalf("entry = %+v, %v", entry, err)
 	}
-	if !cache.Update("lock", "c", entry.Version) {
-		t.Fatal(cache.Result())
+	if _, err := cache.Put("lock", []byte("c"), client.IfVersion(entry.Version)); err != nil {
+		t.Fatal(err)
 	}
-	if cache.Update("lock", "d", entry.Version) || cache.Result().Status() != "dubi.version_conflict" {
-		t.Fatalf("stale update = %v", cache.Result().Status())
+	if _, err := cache.Put("lock", []byte("d"), client.IfVersion(entry.Version)); !errors.Is(err, client.ErrVersionConflict) {
+		t.Fatalf("stale update = %v", err)
 	}
 }
 
 func TestCacheOutcomeUnknownResendsSameRequest(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	cache := NewContext(context.Background()).Cache()
+	ctx := NewContext(context.Background())
 	f.mu.Lock()
 	f.failNext = 3 // every automatic attempt answers outcome_unknown
 	f.mu.Unlock()
-	if cache.Increment("counter", 5) != 0 {
-		t.Fatal("uncertain increment reported a value")
-	}
-	res := cache.Result()
-	if res.Status() != "dubi.outcome_unknown" || !res.Retriable() {
-		t.Fatalf("result = %v retriable=%v", res.Status(), res.Retriable())
-	}
-	if !cache.Resend() {
-		t.Fatal(cache.Result())
+	_, err := ctx.Cache.Increment("counter", 5)
+	if !errors.Is(err, client.ErrUncertain) {
+		t.Fatalf("uncertain increment = %v", err)
 	}
 	// The resend replays the original receipt: applied exactly once.
-	if got := cache.Read("counter"); got != int64(5) {
-		t.Fatalf("counter = %v", got)
+	n, err := client.Resend[client.CounterResult](ctx, err)
+	if err != nil || n.Value != 5 {
+		t.Fatalf("resend = %+v, %v", n, err)
 	}
 	f.mu.Lock()
 	ids := append([]string(nil), f.requestIDs...)
 	f.mu.Unlock()
 	for _, id := range ids {
-		if id != ids[0] {
-			t.Fatalf("request IDs changed across retries: %v", ids)
+		if id != ids[0] || !strings.HasPrefix(id, ctx.Id()) {
+			t.Fatalf("request IDs changed across retries or lost the request ID: %v", ids)
 		}
-	}
-	if cache.Resend() || cache.Result().Status() != "dubi.nothing_to_resend" {
-		t.Fatal("resend after success repeated the write")
 	}
 }
 
@@ -155,9 +152,9 @@ func TestCacheWriteIDsAreDistinctAcrossBusCopies(t *testing.T) {
 	f.connect(t)
 	parent := NewContext(context.Background())
 	child := copyBusContext(parent, context.Background(), false)
-	parent.Cache().Write("a", 1)
-	child.Cache().Write("b", 2)
-	parent.Cache().Write("c", 3)
+	_, _ = parent.Cache.Put("a", []byte("1"))
+	_, _ = child.Cache.Put("b", []byte("2"))
+	_, _ = parent.Cache.Put("c", []byte("3"))
 	f.mu.Lock()
 	ids := append([]string(nil), f.requestIDs...)
 	f.mu.Unlock()
@@ -171,24 +168,35 @@ func TestCacheWriteIDsAreDistinctAcrossBusCopies(t *testing.T) {
 	}
 }
 
-func TestNamedCachebase(t *testing.T) {
+func TestCacheCallerRequestIDWins(t *testing.T) {
 	f := newFakeDubi(t)
 	f.connect(t)
-	meta := NewContext(context.Background())
-	if !meta.Cache("sessions").Write("s1", "x") {
-		t.Fatal("named Cachebase write failed")
+	if _, err := NewContext(context.Background()).Cache.Put("k", []byte("v"), client.WithRequestID("mine-1")); err != nil {
+		t.Fatal(err)
 	}
-	if meta.Cache().Exists("s1") {
-		t.Fatal("named Cachebase leaked into default")
-	}
-	if meta.Cache("sessions").Read("s1") != "x" {
-		t.Fatal("named Cachebase read failed")
-	}
-	missing := meta.Cache("nope")
-	if missing.Write("k", 1) || missing.Result().Status() != "dubi.cachebase_not_found" {
-		t.Fatalf("unknown Cachebase = %v", missing.Result().Status())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requestIDs) != 1 || f.requestIDs[0] != "mine-1" {
+		t.Fatalf("request IDs = %v", f.requestIDs)
 	}
 }
 
-// Capabilities must stay reachable from every ctx that embeds Context.
-var _ = (*Context).Cache
+func TestNamedCachebase(t *testing.T) {
+	f := newFakeDubi(t)
+	f.connect(t)
+	ctx := NewContext(context.Background())
+	sessions := ctx.Cache.Base("sessions")
+	if _, err := sessions.Put("s1", []byte("x")); err != nil {
+		t.Fatalf("named Cachebase write = %v", err)
+	}
+	if _, err := ctx.Cache.Get("s1"); !errors.Is(err, client.ErrNotFound) {
+		t.Fatalf("named Cachebase leaked into default: %v", err)
+	}
+	if entry, err := sessions.Get("s1"); err != nil || string(entry.Value) != "x" {
+		t.Fatalf("named Cachebase read = %+v, %v", entry, err)
+	}
+	var failure *client.Error
+	if _, err := ctx.Cache.Base("nope").Put("k", []byte("1")); !errors.As(err, &failure) || failure.Code != "cachebase_not_found" {
+		t.Fatalf("unknown Cachebase = %v", err)
+	}
+}

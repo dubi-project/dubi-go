@@ -44,7 +44,7 @@ func TestServiceListenRegistrationAndInvocation(t *testing.T) {
 	if implicit.Listen != "" || mail.Listen != "user.created" || mail.Name != "Welcome" {
 		t.Fatal("loading changed the caller's service definitions")
 	}
-	if _, _, found := (moduleHost{}).InvokeLocalService(NewContext(context.Background()), "user.created", nil); found {
+	if _, _, found := deliverLocal(NewContext(context.Background()), "user.created", nil); found {
 		t.Fatal("local execution treated a subscription listen as a registration name")
 	}
 	if data, result := Invoke("user.created"); data != nil || result == nil || result.OK() {

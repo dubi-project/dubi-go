@@ -7,6 +7,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // Method is a local business operation. Action uses the dynamic Context and
@@ -32,7 +33,7 @@ type Service struct {
 	// Listen and Listens are additional Notify subscriptions, merged and deduplicated.
 	Listen  string
 	Listens []string
-	// Group controls Dispatch/Notify. Empty falls back to Role, Tenant, then "dubi".
+	// Group controls Dispatch/Notify. Empty falls back to the Project.
 	Group string
 	// Retry contains the delays before each additional Enqueue/Notify task attempt.
 	Retry    []time.Duration
@@ -98,7 +99,7 @@ func (c *coreModule) registerService(name string, service Service) {
 	service.Listens = serviceListeners(service.Listen, service.Listens)
 	service.Group = serviceGroup(service.Group, proc().Identity())
 	service.Retry = append([]time.Duration(nil), service.Retry...)
-	service.Settings = cloneConfigMap(service.Settings)
+	service.Settings = config.Clone(service.Settings)
 	service.Args = cloneTriggerVars(service.Args, false)
 	service.Data = cloneTriggerVars(service.Data, false)
 	c.services[name] = service
@@ -244,8 +245,8 @@ func (rt *process) invokeLocalService(meta *Context, name string, value Map) (Ma
 	return data, result, true
 }
 
-func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, settings Map, dataDefinition Vars, config any, overrides ...Map) (Map, Res) {
-	settings = cloneConfigMap(settings)
+func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, settings Map, dataDefinition Vars, registration any, overrides ...Map) (Map, Res) {
+	settings = config.Clone(settings)
 	for _, overlay := range overrides {
 		if overlay == nil {
 			continue
@@ -254,11 +255,11 @@ func (rt *process) invokeDefinition(meta *Context, name string, value Map, actio
 			settings = Map{}
 		}
 		for key, value := range overlay {
-			settings[key] = cloneConfigValue(value)
+			settings[key] = config.CloneValue(value)
 		}
 	}
 
-	ctx := meta.call(name, config, settings, value, value.Clone())
+	ctx := meta.call(name, registration, settings, value, value.Clone())
 	if len(action.Args) > 0 {
 		args, result := rt.Mapping(action.Args, value)
 		if result != nil && result.Fail() {

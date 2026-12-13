@@ -3,7 +3,13 @@ package dubi
 import (
 	"os"
 	"strings"
+
+	"github.com/dubi-project/dubi-go/internal/config"
 )
+
+// DefaultEndpoint is used when a Token is given without an endpoint: the API
+// Gateway of a development node on this machine (dubi dev).
+const DefaultEndpoint = "http://127.0.0.1:7714"
 
 // Bootstrap is everything a process needs before it reaches DUBI. Zero
 // configuration means only an endpoint and a Token; the Tenant, resources and
@@ -30,7 +36,7 @@ func WithEndpoint(endpoint string) Option {
 
 func WithEndpoints(endpoints ...string) Option {
 	return func(rt *process) {
-		rt.bootstrap.Endpoints = cleanEndpoints(endpoints)
+		rt.bootstrap.Endpoints = config.SplitList(endpoints)
 	}
 }
 
@@ -39,42 +45,21 @@ func WithToken(token string) Option {
 }
 
 // defaultBootstrap reads --dubi-endpoint/--dubi-token or DUBI_ENDPOINT /
-// DUBI_TOKEN. A comma-separated endpoint list is accepted.
+// DUBI_TOKEN. A comma-separated endpoint list is accepted; without one,
+// connecting uses DefaultEndpoint.
 func defaultBootstrap() Bootstrap {
 	return parseBootstrap(os.Args[1:], os.Getenv, os.ReadFile)
 }
 
 func parseBootstrap(args []string, getenv func(string) string, readFile func(string) ([]byte, error)) Bootstrap {
-	value := func(flag, env string) string {
-		if v, ok := commandValue(args, flag); ok {
-			return strings.TrimSpace(v)
-		}
-		return strings.TrimSpace(getenv(env))
-	}
-	b := Bootstrap{
-		Endpoints: cleanEndpoints([]string{value("dubi-endpoint", "DUBI_ENDPOINT")}),
-		Token:     value("dubi-token", "DUBI_TOKEN"),
-	}
-	if ca := value("dubi-ca", "DUBI_CA"); ca != "" {
-		if strings.HasPrefix(ca, "-----BEGIN") {
-			b.CA = []byte(ca)
-		} else if data, err := readFile(ca); err != nil {
-			b.caErr = err
-		} else {
-			b.CA = data
-		}
-	}
-	return b
+	c := config.ParseConnection(args, getenv, readFile)
+	return Bootstrap{Endpoints: c.Endpoints, Token: c.Token, CA: c.CA, caErr: c.CAErr}
 }
 
-func cleanEndpoints(values []string) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		for _, endpoint := range strings.Split(value, ",") {
-			if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
-				result = append(result, endpoint)
-			}
-		}
+// endpoints returns the configured endpoints, or DefaultEndpoint.
+func (b Bootstrap) endpoints() []string {
+	if len(b.Endpoints) == 0 {
+		return []string{DefaultEndpoint}
 	}
-	return result
+	return append([]string(nil), b.Endpoints...)
 }

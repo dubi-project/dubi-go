@@ -81,7 +81,7 @@ func TestBusinessProfileFlow(t *testing.T) {
 	if response.StatusCode != stdhttp.StatusOK || !ok || data["id"] != "u-7" || data["name"] != "Ada" {
 		t.Fatalf("business response = %d %#v", response.StatusCode, decoded)
 	}
-	entries := dubi.Entries()
+	entries := host.Entries()
 	if len(entries) != 2 || entries[0].Name != "api.user" || entries[1].Name != "user.get" {
 		t.Fatalf("profile entries = %#v", entries)
 	}

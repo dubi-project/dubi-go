@@ -1,41 +1,22 @@
-package dubi
+package mapping
 
 import (
+	"errors"
 	"math"
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
 )
 
-func TestMappingJSONIntegerNumbers(t *testing.T) {
-	testRuntime()
-	t.Cleanup(Reset)
-	decoded, err := Decode("json", `{"price":1000000,"unsigned":1e6,"prices":[1000000,1e6,1000000.0],"item":{"price":1000000}}`, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mapped, result := Mapping(Vars{
-		"price":    {Type: "int", Required: true},
-		"unsigned": {Type: "uint64"},
-		"prices":   {Type: "[int64]"},
-		"item":     {Children: Vars{"price": {Type: "int64"}}},
-	}, decoded.(Map))
-	if result != nil && result.Fail() {
-		t.Fatal(result)
-	}
-	if mapped["price"] != int64(1000000) || mapped["unsigned"] != uint64(1000000) || mapped["item"].(Map)["price"] != int64(1000000) {
-		t.Fatalf("mapped values: %#v", mapped)
-	}
-	for _, value := range mapped["prices"].([]any) {
-		if value != int64(1000000) {
-			t.Fatalf("mapped price: %#v", value)
-		}
-	}
-}
+// noEnv has no registered types or codecs.
+type noEnv struct{}
+
+func (noEnv) Type(string) (func(Any, Var) bool, func(Any, Var) Any, bool) { return nil, nil, false }
+func (noEnv) Decode(string, any) (any, error)                             { return nil, errors.New("no codec") }
+func (noEnv) Encode(string, any) (any, error)                             { return nil, errors.New("no codec") }
 
 func TestIntegerConversionPreservesValuesAndBounds(t *testing.T) {
 	type namedFloat float64
-	b := &basicModule{}
 	for _, test := range []struct {
 		name, kind  string
 		input, want any
@@ -55,7 +36,7 @@ func TestIntegerConversionPreservesValuesAndBounds(t *testing.T) {
 		{"negative zero", "uint64", math.Copysign(0, -1), uint64(0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := b.convert(test.kind, test.input, Var{})
+			got, err := convert(noEnv{}, test.kind, test.input, Var{})
 			if err != nil || got != test.want {
 				t.Fatalf("convert(%s, %v) = %#v, %v; want %#v", test.kind, test.input, got, err, test.want)
 			}
@@ -64,7 +45,6 @@ func TestIntegerConversionPreservesValuesAndBounds(t *testing.T) {
 }
 
 func TestIntegerConversionRejectsFractionalAndOutOfRangeValues(t *testing.T) {
-	b := &basicModule{}
 	for _, test := range []struct {
 		name, kind string
 		input      any
@@ -82,7 +62,7 @@ func TestIntegerConversionRejectsFractionalAndOutOfRangeValues(t *testing.T) {
 		{"fraction string", "int64", "1.5"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got, err := b.convert(test.kind, test.input, Var{}); err == nil {
+			if got, err := convert(noEnv{}, test.kind, test.input, Var{}); err == nil {
 				t.Fatalf("convert(%s, %v) accepted invalid integer: %#v", test.kind, test.input, got)
 			}
 		})

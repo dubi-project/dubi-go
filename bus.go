@@ -9,6 +9,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 var (
@@ -17,19 +18,11 @@ var (
 	ErrBusFull      = errors.New("dubi: memory BUS capacity exceeded")
 )
 
-// BusHook is implemented by a mounted Module to replace the default BUS.
-// Request/Broadcast/Dispatch/Enqueue address service registration names.
-// Notify addresses registered Notification names. Async methods acknowledge submission, not
-// business execution. Implementations must snapshot inputs before returning,
-// honor the Context for admission/Request, and join consumers during Stop.
-// A module uses Host.Services in Setup and Host.InvokeLocalService on delivery.
-// Subscription routing and group delivery belong entirely to the implementation,
-// not the caller or host. Notify publishes a notification; the receiving
-// subscription binds it to a service and executes it as an Enqueue task.
-// Retries preserve task identity and service name, never republish the notification.
-// Neither Dispatch nor Notify requires durable transport or a sender-side catalog
-// of recipients. An external hook never uses the built-in memory task executor.
-type BusHook interface {
+// busBackend carries BUS calls. The process-local memory BUS is the only
+// one until DUBI provides a Bus module. Request/Broadcast/Dispatch/Enqueue
+// address service registration names; Notify addresses Notification names.
+// Async methods acknowledge submission, not business execution.
+type busBackend interface {
 	Request(*Context, string, Map) (Map, Res)
 	Broadcast(*Context, string, Map) error
 	Dispatch(*Context, string, Map) error
@@ -37,20 +30,12 @@ type BusHook interface {
 	Notify(*Context, string, Map) error
 }
 
-// ServiceInfo describes a local service for a transport to bind subscriptions.
-// It is not a global recipient catalog or a sender-side routing plan.
-type ServiceInfo struct {
+// serviceInfo describes a local service for the BUS to bind subscriptions.
+type serviceInfo struct {
 	Name    string
 	Listens []string
 	Group   string
 	Retry   []time.Duration
-}
-
-// BusDelivery lets a transport restore a request/task identity and queue attempt
-// at the Host boundary without exposing writable Context identity fields.
-type BusDelivery struct {
-	ID      string
-	Attempt int
 }
 
 // BusFailure is a terminal memory task failure. Memory failures, like tasks,
@@ -66,31 +51,31 @@ type BusFailure struct {
 	Time         time.Time
 }
 
-// BusFailures returns retained failures if the selected implementation exposes
-// Failures() []BusFailure. The memory BUS retains up to its configured capacity.
+// BusFailures returns retained terminal task failures, up to the memory
+// BUS's configured capacity.
 func BusFailures() []BusFailure {
 	bus.mu.Lock()
-	hook := bus.hook
+	memory := bus.memory
 	bus.mu.Unlock()
-	if source, ok := hook.(interface{ Failures() []BusFailure }); ok {
-		return source.Failures()
+	if memory == nil {
+		return nil
 	}
-	return nil
+	return memory.Failures()
 }
 
 func serviceGroup(group string, identity Identity) string {
-	for _, value := range []string{group, identity.Role, identity.Tenant, "dubi"} {
+	for _, value := range []string{group, identity.Project} {
 		if value != "" {
 			return value
 		}
 	}
-	return "dubi"
+	return DefaultProject
 }
 
-func serviceCatalog() []ServiceInfo {
-	items := make([]ServiceInfo, 0, len(core.services))
+func serviceCatalog() []serviceInfo {
+	items := make([]serviceInfo, 0, len(core.services))
 	for name, service := range core.services {
-		items = append(items, ServiceInfo{Name: name, Listens: append([]string(nil), service.Listens...), Group: service.Group, Retry: append([]time.Duration(nil), service.Retry...)})
+		items = append(items, serviceInfo{Name: name, Listens: append([]string(nil), service.Listens...), Group: service.Group, Retry: append([]time.Duration(nil), service.Retry...)})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items
@@ -98,7 +83,6 @@ func serviceCatalog() []ServiceInfo {
 
 type busController struct {
 	mu     sync.Mutex
-	hook   BusHook
 	memory *memoryBus
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -110,7 +94,7 @@ var bus busController
 
 // prepare runs after registration and before module Setup. Only the selected
 // implementation is allocated.
-func (b *busController) prepare(rt *process, modules []Module) error {
+func (b *busController) prepare(rt *process) error {
 	b.stop()
 	for _, item := range serviceCatalog() {
 		for _, delay := range item.Retry {
@@ -119,28 +103,15 @@ func (b *busController) prepare(rt *process, modules []Module) error {
 			}
 		}
 	}
-	var hook BusHook
-	for _, module := range modules {
-		if candidate, ok := module.(BusHook); ok {
-			if hook != nil {
-				return errors.New("dubi: multiple BUS hooks mounted")
-			}
-			hook = candidate
-		}
+	// Until DUBI provides a Bus module, a connected process still uses the
+	// process-local memory BUS (ADR-0020); it does not cross processes.
+	options, err := parseMemoryBusOptions(rt.Config())
+	if err != nil {
+		return err
 	}
-	var memory *memoryBus
-	if hook == nil {
-		// Until DUBI provides a Bus module, a connected process still uses the
-		// process-local memory BUS (ADR-0020); it does not cross processes.
-		options, err := parseMemoryBusOptions(rt.Config())
-		if err != nil {
-			return err
-		}
-		memory = newMemoryBus(serviceCatalog(), options)
-		hook = memory
-	}
+	memory := newMemoryBus(serviceCatalog(), options)
 	b.mu.Lock()
-	b.hook, b.memory = hook, memory
+	b.memory = memory
 	b.mu.Unlock()
 	return nil
 }
@@ -171,13 +142,13 @@ func (b *busController) stop() {
 	}
 }
 
-func (b *busController) acquire(meta *Context) (BusHook, *Context, func(), error) {
+func (b *busController) acquire(meta *Context) (busBackend, *Context, func(), error) {
 	b.mu.Lock()
 	if !b.ready {
 		b.mu.Unlock()
 		return nil, nil, nil, ErrBusNotReady
 	}
-	hook, lifetime := b.hook, b.ctx
+	backend, lifetime := busBackend(b.memory), b.ctx
 	b.active.Add(1)
 	b.mu.Unlock()
 	ctx, cancel := context.WithCancel(meta.std())
@@ -190,7 +161,7 @@ func (b *busController) acquire(meta *Context) (BusHook, *Context, func(), error
 		done()
 		return nil, nil, nil, err
 	}
-	return hook, copyBusContext(meta, ctx, false), done, nil
+	return backend, copyBusContext(meta, ctx, false), done, nil
 }
 
 // Request always uses the selected BUS, even if a local Method has this name.
@@ -199,12 +170,12 @@ func Request(name string, values ...Map) (Map, Res) {
 }
 
 func requestBus(meta *Context, name string, value Map) (Map, Res) {
-	hook, snapshot, done, err := bus.acquire(meta)
+	backend, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return nil, ErrorResult(err)
 	}
 	defer done()
-	return hook.Request(snapshot, name, cloneConfigMap(value))
+	return backend.Request(snapshot, name, config.Clone(value))
 }
 
 func (m *Context) Request(name string, values ...Map) Map {
@@ -234,19 +205,19 @@ func (m *Context) Enqueue(name string, values ...Map) error {
 }
 
 func sendBus(meta *Context, mode, name string, value Map) error {
-	hook, snapshot, done, err := bus.acquire(meta)
+	backend, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return err
 	}
 	defer done()
-	value = cloneConfigMap(value)
+	value = config.Clone(value)
 	switch mode {
 	case "broadcast":
-		return hook.Broadcast(snapshot, name, value)
+		return backend.Broadcast(snapshot, name, value)
 	case "dispatch":
-		return hook.Dispatch(snapshot, name, value)
+		return backend.Dispatch(snapshot, name, value)
 	default:
-		return hook.Enqueue(snapshot, name, value)
+		return backend.Enqueue(snapshot, name, value)
 	}
 }
 
@@ -274,7 +245,7 @@ func copyBusContext(meta *Context, ctx context.Context, newID bool) *Context {
 	copy := &Context{own: *meta.request}
 	copy.request = &copy.own
 	copy.ctx, copy.result = ctx, nil
-	copy.tokenData.Payload = cloneConfigMap(meta.tokenData.Payload)
+	copy.tokenData.Payload = config.Clone(meta.tokenData.Payload)
 	if newID || copy.id == "" {
 		copy.id = newRequestID()
 		copy.writeScope = ""
@@ -283,5 +254,26 @@ func copyBusContext(meta *Context, ctx context.Context, newID bool) *Context {
 	}
 	copy.writes = 0
 	copy.attempt = 0
-	return copy
+	return copy.bind()
+}
+
+// deliverLocal runs one attempt of the service registered under exactly
+// name, for a delivery the BUS took. It never routes through the BUS,
+// resolves a notification or group, or retries; found is false when no
+// such service is loaded.
+func deliverLocal(meta *Context, name string, value Map) (data Map, result Res, found bool) {
+	// Track deliveries as well as outgoing calls. They must stop before
+	// another module can close the resources used by the business Action.
+	_, local, done, err := bus.acquire(meta)
+	if err != nil {
+		return nil, ErrorResult(err), false
+	}
+	defer done()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			data, result, found = nil, ErrorResult(fmt.Errorf("dubi: service %q panic: %v", name, recovered)), true
+		}
+	}()
+	local.attempt = meta.Attempt()
+	return proc().invokeLocalService(local, name, value)
 }

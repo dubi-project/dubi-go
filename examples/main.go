@@ -109,8 +109,6 @@ func main() {
 	// if err := dubi.Setup(context.Background()); err != nil {
 	// 	log.Fatal(err)
 	// }
-	// printEntries("all", dubi.AllEntries())
-	// printEntries("matched", dubi.Entries())
 	// if err := dubi.Open(context.Background()); err != nil {
 	// 	log.Fatal(err)
 	// }

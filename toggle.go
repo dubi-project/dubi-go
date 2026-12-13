@@ -3,6 +3,7 @@ package dubi
 import (
 	"context"
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 	"log"
 	"sync"
 )
@@ -40,7 +41,7 @@ func (d *triggerDispatcher) toggle(name string, synchronous bool, values ...Map)
 		value = values[0]
 	}
 	for _, method := range methods {
-		payload := cloneConfigMap(value)
+		payload := config.Clone(value)
 		run := func() { defer d.active.Done(); invokeTrigger(ctx, name, method, payload) }
 		if synchronous {
 			run()

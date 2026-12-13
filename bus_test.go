@@ -70,8 +70,8 @@ func TestBusRequestAndInvokeRouting(t *testing.T) {
 	if _, res := Request("missing"); res == nil || res.OK() {
 		t.Fatal("missing request succeeded")
 	}
-	if _, _, found := (moduleHost{}).InvokeLocalService(meta, "topic", nil); found {
-		t.Fatal("Host recursed into BUS")
+	if _, _, found := deliverLocal(meta, "topic", nil); found {
+		t.Fatal("local delivery recursed into BUS")
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -82,14 +82,14 @@ func TestBusRequestAndInvokeRouting(t *testing.T) {
 }
 
 func TestBusBroadcastAndDispatch(t *testing.T) {
-	rt := testRuntime(WithRole("worker"), withTenant("tenant"))
+	rt := testRuntime(WithProject("worker"), withTenant("tenant"))
 	seen := make(chan string, 16)
 	for name, group := range map[string]string{"mail.a": "mail", "mail.b": "mail", "audit": "audit", "default": ""} {
 		Register(name, Service{Listen: "created", Group: group, Action: func(ctx *Context) { seen <- ctx.Name }})
 	}
 	startTestBus(t, rt)
 	if core.services["default"].Group != "worker" {
-		t.Fatal("default role group not resolved")
+		t.Fatal("default Project group not resolved")
 	}
 	meta := NewContext(context.Background())
 	meta.Result(Fail)
@@ -134,11 +134,10 @@ func TestBusBroadcastAndDispatch(t *testing.T) {
 }
 
 func TestServiceEffectiveGroup(t *testing.T) {
-	for _, tc := range []struct{ group, role, tenant, want string }{
-		{"explicit", "worker", "tenant", "explicit"}, {"", "worker", "tenant", "worker"},
-		{"", "", "tenant", "tenant"}, {"", "", "", "dubi"},
+	for _, tc := range []struct{ group, project, want string }{
+		{"explicit", "shop", "explicit"}, {"", "shop", "shop"}, {"", "", "default"},
 	} {
-		if got := serviceGroup(tc.group, Identity{Role: tc.role, Tenant: tc.tenant}); got != tc.want {
+		if got := serviceGroup(tc.group, Identity{Project: tc.project}); got != tc.want {
 			t.Fatalf("group = %q, want %q", got, tc.want)
 		}
 	}
@@ -329,146 +328,6 @@ func TestBusShutdownCancelsRetry(t *testing.T) {
 	}
 }
 
-type testBusHook struct {
-	testModule
-	host             Host
-	services         []ServiceInfo
-	calls            []string
-	notified         Map
-	notificationName string
-	dispatchName     string
-}
-
-func (h *testBusHook) Setup(*Context) error { h.services = h.host.Services(); return nil }
-func (h *testBusHook) Request(meta *Context, name string, value Map) (Map, Res) {
-	h.calls = append(h.calls, "request:"+name)
-	if name == "remote" {
-		return Map{"remote": true}, OK
-	}
-	data, result, _ := h.host.InvokeLocalService(meta, name, value)
-	return data, result
-}
-func (h *testBusHook) Broadcast(*Context, string, Map) error {
-	h.calls = append(h.calls, "broadcast")
-	return nil
-}
-func (h *testBusHook) Dispatch(_ *Context, name string, _ Map) error {
-	h.calls = append(h.calls, "dispatch")
-	h.dispatchName = name
-	return nil
-}
-func (h *testBusHook) Enqueue(*Context, string, Map) error {
-	h.calls = append(h.calls, "enqueue")
-	return nil
-}
-
-func mountTestBus(t *testing.T, hook *testBusHook) {
-	t.Helper()
-	previous := globalModules()
-	hook.host = Mount(hook)
-	t.Cleanup(func() {
-		Reset()
-		mounted.Lock()
-		mounted.items = previous
-		mounted.Unlock()
-	})
-}
-
-func TestBusHookTakeoverAndProfileCatalog(t *testing.T) {
-	rt := testRuntime(WithRole("worker"))
-	hook := &testBusHook{}
-	mountTestBus(t, hook)
-	Register("keep", Service{Listen: "topic", Retry: []time.Duration{time.Second}, Action: func(*Context) Map { return Map{"local": true} }})
-	Register("keep", Method{Action: func(*Context) Map { return Map{"wrong": true} }})
-	Register("skip", Service{})
-	Register("selected", Profile{Include: []string{"core:service:keep", "core:method:keep"}})
-	startTestBus(t, rt, "selected")
-	if bus.memory != nil {
-		t.Fatal("memory BUS allocated despite external hook")
-	}
-	if len(hook.services) != 1 || hook.services[0].Name != "keep" || !reflect.DeepEqual(hook.services[0].Listens, []string{"topic"}) || hook.services[0].Group != "worker" {
-		t.Fatalf("catalog = %#v", hook.services)
-	}
-	hook.services[0].Retry[0] = time.Hour
-	if hook.host.Services()[0].Retry[0] != time.Second {
-		t.Fatal("catalog leaked retry slice")
-	}
-	if data, res := Request("keep"); (res != nil && res.Fail()) || data["local"] != true {
-		t.Fatalf("Host execution = %v, %v", data, res)
-	}
-	if data, _ := Invoke("remote"); data["remote"] != true {
-		t.Fatalf("remote fallback = %v", data)
-	}
-	for _, call := range []func(string, ...Map) error{Broadcast, Dispatch, Enqueue} {
-		if err := call("topic"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !reflect.DeepEqual(hook.calls, []string{"request:keep", "request:remote", "broadcast", "dispatch", "enqueue"}) {
-		t.Fatalf("hook calls = %v", hook.calls)
-	}
-}
-
-func TestBusHookConflict(t *testing.T) {
-	testRuntime()
-	hook := &testBusHook{}
-	mountTestBus(t, hook)
-	Mount(hook) // Same instance is idempotent.
-	defer func() {
-		if recover() == nil {
-			t.Error("second external BUS hook was accepted")
-		}
-	}()
-	Mount(&testBusHook{})
-}
-
-func TestBusHostRestoresDeliveryIdentity(t *testing.T) {
-	rt := testRuntime()
-	Register("job", Service{Action: func(ctx *Context) Map {
-		return Map{"id": ctx.Id(), "attempt": ctx.Attempt()}
-	}})
-	startTestBus(t, rt)
-	meta := NewContext(context.Background())
-	id := meta.Id()
-	data, result, found := (moduleHost{}).InvokeLocalService(meta, "job", nil, BusDelivery{ID: "remote-task", Attempt: 2})
-	if !found || (result != nil && result.Fail()) || data["id"] != "remote-task" || data["attempt"] != 2 {
-		t.Fatalf("delivery = %v, %v, %v", data, result, found)
-	}
-	if meta.Id() != id || meta.Attempt() != 0 {
-		t.Fatal("delivery changed caller Meta")
-	}
-}
-
-func TestBusExternalDeliveryCancellationAndPanic(t *testing.T) {
-	rt := testRuntime()
-	hook := &testBusHook{}
-	mountTestBus(t, hook)
-	started := make(chan struct{}, 1)
-	Register("incoming", Service{Action: func(ctx *Context) Res {
-		started <- struct{}{}
-		<-ctx.Done()
-		return ErrorResult(ctx.Err())
-	}})
-	Register("panic", Service{Action: func(*Context) { panic("external delivery panic") }})
-	startTestBus(t, rt)
-	if _, result, found := hook.host.InvokeLocalService(nil, "panic", nil); !found || result == nil || result.OK() {
-		t.Fatalf("incoming panic = %v, %v", result, found)
-	}
-	done := make(chan struct{}, 1)
-	go func() {
-		hook.host.InvokeLocalService(NewContext(context.Background()), "incoming", nil)
-		done <- struct{}{}
-	}()
-	receiveBus(t, started)
-	if err := rt.End(); err != nil {
-		t.Fatal(err)
-	}
-	receiveBus(t, done)
-	if _, result, found := hook.host.InvokeLocalService(nil, "incoming", nil); found || result == nil || result.OK() {
-		t.Fatal("incoming delivery accepted after stop")
-	}
-}
-
 func TestBusStartupRetryRebuildsSelectedSubscriptions(t *testing.T) {
 	rt := testRuntime()
 	Register("keep", Service{Listen: "shared", Action: func(*Context) Map { return Map{"keep": true} }})
@@ -524,11 +383,4 @@ func TestBusRejectsInvalidRetryAndOptions(t *testing.T) {
 			t.Fatalf("invalid options accepted: %v", options)
 		}
 	}
-}
-
-func (h *testBusHook) Notify(_ *Context, name string, value Map) error {
-	h.calls = append(h.calls, "notify")
-	h.notificationName = name
-	h.notified = value
-	return nil
 }

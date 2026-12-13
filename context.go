@@ -2,6 +2,7 @@ package dubi
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -9,8 +10,8 @@ import (
 )
 
 // Context is the context of one DUBI request: its identity, trace, caller
-// Token, language and outcome, and the entry to every DUBI capability
-// (Cache, Log, BUS, Methods). It implements context.Context, so it can be
+// Token, language and outcome, and the entry to every DUBI capability: the
+// Cache and Log modules, the BUS and Methods. It implements context.Context, so it can be
 // passed to any Go API that takes one.
 //
 // Method and Service actions receive a Context whose Name, Config, Settings,
@@ -27,6 +28,11 @@ type Context struct {
 	Settings Map    // its settings, with call overrides applied
 	Input    Map    // the raw input
 	Args     Map    // Input after the Method's Args definition
+
+	Cache Cache // the Cache module, bound to this request
+	Log   Log   // the Log module, bound to this request
+
+	logger *slog.Logger // built on first use by Log.Logger
 }
 
 // request is the state shared by every Context of one request.
@@ -67,12 +73,20 @@ func (m *Context) Reset(ctx context.Context) *Context {
 	m.own = request{ctx: ctx, id: newRequestID(), timezone: time.Local}
 	m.request = &m.own
 	m.Name, m.Config, m.Settings, m.Input, m.Args = "", nil, nil, nil, nil
+	m.logger = nil
+	return m.bind()
+}
+
+// bind points the module fields at this Context. Every constructor calls it.
+func (m *Context) bind() *Context {
+	m.Cache = Cache{CacheBase{m: m}}
+	m.Log = Log{LogBase{m: m}}
 	return m
 }
 
 // call returns a Context for one Method or Service call in this request.
 func (m *Context) call(name string, config any, settings, input, args Map) *Context {
-	return &Context{request: m.request, Name: name, Config: config, Settings: settings, Input: input, Args: args}
+	return (&Context{request: m.request, Name: name, Config: config, Settings: settings, Input: input, Args: args}).bind()
 }
 
 // nextWriteID returns a new DUBI request ID for one logical write. Retries of
@@ -84,6 +98,15 @@ func (m *Context) nextWriteID() string {
 		id += "-" + m.writeScope
 	}
 	return id + "." + strconv.FormatUint(m.writes, 36)
+}
+
+// writeIDFor returns a write request ID derived from m's request, or a new
+// one outside any request.
+func writeIDFor(m *Context) string {
+	if m == nil || m.request == nil {
+		return newRequestID()
+	}
+	return m.nextWriteID()
 }
 
 // WithContext replaces the Go context the request runs under.
@@ -292,17 +315,6 @@ func (m *Context) Unmarshal(name string, data []byte, target Any) error {
 // Mapping validates and converts values using the process basic catalog.
 func (m *Context) Mapping(config Vars, data Map, values ...Map) (Map, Res) {
 	return Mapping(config, data, values...)
-}
-
-// PrepareMapping compiles a dynamic mapping definition for repeated calls on
-// this Context's process.
-func (m *Context) PrepareMapping(config Vars) *MappingPlan {
-	return PrepareMapping(config)
-}
-
-// ApplyMapping applies a mapping plan compiled for this Context's process.
-func (m *Context) ApplyMapping(plan *MappingPlan, data Map, values ...Map) (Map, Res) {
-	return ApplyMapping(plan, data, values...)
 }
 
 func (m *Context) Result(value ...Res) Res {

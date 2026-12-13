@@ -102,7 +102,7 @@ func (r *result) Error() string {
 	if r == nil || r.code == 0 {
 		return ""
 	}
-	return processBasic().text("default", r.status, r.args...)
+	return basics.Text("default", r.status, r.args...)
 }
 
 // String makes results convenient to log and format. It intentionally uses

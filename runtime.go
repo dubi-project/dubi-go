@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 type lifecycle uint8
@@ -85,7 +86,7 @@ func resetProcess(rt *process) {
 	runtimeManager.remove(rt)
 	bus.stop()
 	bus.mu.Lock()
-	bus.hook, bus.memory = nil, nil
+	bus.memory = nil
 	bus.mu.Unlock()
 	unfreezeModules()
 	for _, mounted := range globalModules() {
@@ -143,16 +144,16 @@ func (rt *process) Identity() Identity {
 	defer rt.mu.Unlock()
 	identity := rt.identity
 	if identity.Node == "" {
-		identity.Node = defaultNodeID()
+		identity.Node = defaultNodeID(identity.Profile)
 	}
 	return identity
 }
 
-// Endpoints returns the configured Dubi endpoints for this Runtime.
+// Endpoints returns the Dubi endpoints this process connects to.
 func (rt *process) Endpoints() []string {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return append([]string(nil), rt.bootstrap.Endpoints...)
+	return rt.bootstrap.endpoints()
 }
 
 func Endpoints() []string { return proc().Endpoints() }
@@ -247,6 +248,8 @@ func (rt *process) shutdown(ctx context.Context) error {
 		if err := rt.Close(ctx); err != nil && first == nil {
 			first = err
 		}
+		// Modules may log while they close; send what is left last.
+		logs.flush(5 * time.Second)
 	}
 	return first
 }
@@ -261,9 +264,6 @@ func Open(ctx context.Context) error  { return proc().Open(ctx) }
 func Start(ctx context.Context) error { return proc().Start(ctx) }
 func Stop(ctx context.Context) error  { return proc().Stop(ctx) }
 func Close(ctx context.Context) error { return proc().Close(ctx) }
-
-func Entries() []Entry    { return proc().Entries() }
-func AllEntries() []Entry { return proc().AllEntries() }
 
 // Launch starts the process and returns once it is running. Stop it with End.
 // It suits tests, tools and programs that run their own main loop.
@@ -354,7 +354,7 @@ func (rt *process) Setup(ctx context.Context) error {
 			return err
 		}
 	}
-	config := cloneConfigMap(rt.config)
+	settings := config.Clone(rt.config)
 	profileName := rt.identity.Profile
 	connecting := len(rt.bootstrap.Endpoints) > 0 || rt.bootstrap.Token != ""
 	rt.mu.Unlock()
@@ -377,7 +377,7 @@ func (rt *process) Setup(ctx context.Context) error {
 		}
 		all = append(all, entry)
 	}
-	configured, err := configuredProfiles(config)
+	configured, err := configuredProfiles(settings)
 	if err != nil {
 		return fmt.Errorf("dubi: load profiles: %w", err)
 	}
@@ -408,7 +408,7 @@ func (rt *process) Setup(ctx context.Context) error {
 	modules := globalModules()
 	for _, module := range modules {
 		name := moduleName(module)
-		if err := module.Config(cloneConfigMap(config)); err != nil {
+		if err := module.Config(config.Clone(settings)); err != nil {
 			return fmt.Errorf("dubi: config %q: %w", name, err)
 		}
 	}
@@ -417,7 +417,7 @@ func (rt *process) Setup(ctx context.Context) error {
 			module.Register(registration.Name, registration.Value)
 		}
 	}
-	if err := bus.prepare(rt, modules); err != nil {
+	if err := bus.prepare(rt); err != nil {
 		return err
 	}
 	for _, module := range modules {
@@ -444,7 +444,7 @@ func isFoundationEntry(entry Entry) bool {
 func (rt *process) Config() Map {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return cloneConfigMap(rt.config)
+	return config.Clone(rt.config)
 }
 
 func Config() Map { return proc().Config() }

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // Notification describes a notification contract, never executable business
@@ -45,7 +46,7 @@ func registerNotification(name string, value any) bool {
 	definition.Args = cloneTriggerVars(definition.Args, false)
 	item := notificationDefinition{value: definition}
 	if len(definition.Args) > 0 {
-		item.plan = &MappingPlan{plan: compileMappingPlan(definition.Args)}
+		item.plan = proc().PrepareMapping(definition.Args)
 	}
 	notifications.Lock()
 	defer notifications.Unlock()
@@ -88,20 +89,20 @@ func notifyBus(meta *Context, name string, value Map) error {
 	if !exists {
 		return fmt.Errorf("%w: %s", ErrNotificationNotFound, name)
 	}
-	hook, snapshot, done, err := bus.acquire(meta)
+	backend, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return err
 	}
 	defer done()
-	value = cloneConfigMap(value)
+	value = config.Clone(value)
 	if definition.plan != nil {
-		mapped, result := snapshot.ApplyMapping(definition.plan, value)
+		mapped, result := proc().ApplyMapping(definition.plan, value)
 		if result != nil && result.Fail() {
 			return result
 		}
-		// Mapping defaults may contain maps/slices from the definition. A Hook
+		// Mapping defaults may contain maps/slices from the definition. The BUS
 		// must never be able to mutate the global contract through its payload.
-		value = cloneConfigMap(mapped)
+		value = config.Clone(mapped)
 	}
-	return hook.Notify(snapshot, name, value)
+	return backend.Notify(snapshot, name, value)
 }

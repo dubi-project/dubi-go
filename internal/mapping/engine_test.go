@@ -1,63 +1,79 @@
-package dubi
+package mapping
 
 import (
-	"context"
+	"errors"
 	"testing"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
+	"github.com/dubi-project/dubi-go/internal/codec"
 )
 
-func TestMappingUsesRuntimeTypesAndAliases(t *testing.T) {
-	rt := testRuntime()
-	Register("positive", Type{
+// testEnv is what the dubi package supplies: the basic and codec registries.
+type testEnv struct {
+	types  *basic.Registry
+	codecs *codec.Registry
+}
+
+func newEnv() testEnv { return testEnv{basic.New(), codec.New()} }
+
+func (e testEnv) Type(name string) (func(Any, Var) bool, func(Any, Var) Any, bool) {
+	item, ok := e.types.Type(name)
+	return item.Valid, item.Value, ok
+}
+func (e testEnv) Decode(name string, value any) (any, error) {
+	return e.codecs.Decode(name, value, nil)
+}
+func (e testEnv) Encode(name string, value any) (any, error) { return e.codecs.Encode(name, value) }
+
+func run(vars Vars, data Map) (Map, *Error) { return Compile(vars).Apply(newEnv(), data, nil) }
+
+func TestMappingUsesRegisteredTypesAndAliases(t *testing.T) {
+	env := newEnv()
+	env.types.RegisterType("positive", basic.Type{
+		Alias: []string{"Pos"},
 		Valid: func(value Any, _ Var) bool {
-			switch n := value.(type) {
-			case int:
-				return n > 0
-			case int64:
-				return n > 0
-			default:
-				return false
-			}
+			n, ok := value.(int)
+			return ok && n > 0
 		},
 		Value: func(value Any, _ Var) Any { return int64(value.(int)) },
 	})
-	if err := rt.Setup(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close(context.Background())
-
-	result, res := rt.Mapping(Vars{
+	plan := Compile(Vars{
 		"id":    {Type: "int64", Alias: []string{"user_id"}, Required: true},
 		"page":  {Type: "int", Default: "2"},
-		"score": {Type: "positive"},
-	}, Map{"user_id": "42", "score": 3})
-	if res != nil && res.Fail() {
+		"score": {Type: "pos"},
+	})
+	result, res := plan.Apply(env, Map{"user_id": "42", "score": 3}, nil)
+	if res != nil {
 		t.Fatal(res)
 	}
 	if result["id"] != int64(42) || result["page"] != int64(2) || result["score"] != int64(3) {
 		t.Fatalf("unexpected mapped values: %#v", result)
 	}
+	if _, res := plan.Apply(env, Map{"id": 1, "score": -1}, nil); res == nil || res.Message != "score: invalid value" {
+		t.Fatalf("invalid custom value = %#v", res)
+	}
 }
 
 func TestMappingReportsRequiredArgument(t *testing.T) {
-	result, res := Mapping(Vars{"name": {Required: true}}, nil)
-	if result == nil || res == nil || res.Code() != 400 {
+	result, res := run(Vars{"name": {Required: true}}, nil)
+	if result == nil || res == nil || res.Code != 400 {
 		t.Fatalf("expected required argument result, data=%#v result=%#v", result, res)
 	}
 }
 
 func TestMappingUsesEmptyResultForMissingArguments(t *testing.T) {
-	_, res := Mapping(Vars{
-		"name": {Required: true, Empty: ResultOf(422, "name.required")},
+	custom := errors.New("name.required")
+	_, res := run(Vars{
+		"name": {Required: true, Empty: custom},
 	}, nil)
-	if res == nil || res.Code() != 422 || res.Status() != "name.required" {
+	if res == nil || res.Custom != custom || res.Code != 400 {
 		t.Fatalf("empty result = %#v", res)
 	}
 }
 
 func TestMappingNestedValuesAcceptTypedSlicesAndMaps(t *testing.T) {
-	result, res := Mapping(Vars{
+	result, res := run(Vars{
 		"users": {
 			Children: Vars{
 				"id": {Type: "int", Required: true},
@@ -68,7 +84,7 @@ func TestMappingNestedValuesAcceptTypedSlicesAndMaps(t *testing.T) {
 		"users":  []Map{{"id": "7"}},
 		"scores": []int{1, 2, 3},
 	})
-	if res != nil && res.Fail() {
+	if res != nil {
 		t.Fatal(res)
 	}
 	users, ok := result["users"].([]any)
@@ -81,37 +97,21 @@ func TestMappingNestedValuesAcceptTypedSlicesAndMaps(t *testing.T) {
 	}
 }
 
-func TestPreparedMappingReusesCompiledDefinition(t *testing.T) {
-	rt := testRuntime()
-	definition := Vars{
-		"id":   {Type: "int", Required: true},
-		"name": {Type: "string"},
-	}
-	plan := rt.PrepareMapping(definition)
-	result, res := rt.ApplyMapping(plan, Map{"id": "7", "name": "Ada"})
-	if res != nil && res.Fail() {
-		t.Fatal(res)
-	}
-	if result["id"] != int64(7) || result["name"] != "Ada" {
-		t.Fatalf("prepared mapping = %#v", result)
-	}
-}
-
 func TestMappingReportsNestedArgumentPath(t *testing.T) {
-	_, res := Mapping(Vars{
+	_, res := run(Vars{
 		"users": {
 			Children: Vars{
 				"id": {Type: "int", Required: true},
 			},
 		},
 	}, Map{"users": []Map{{}}})
-	if res == nil || res.Status() != "missing argument: users[0].id" {
+	if res == nil || res.Message != "missing argument: users[0].id" {
 		t.Fatalf("nested mapping error = %#v, want users[0].id", res)
 	}
 }
 
 func TestMappingParsesStructuredTextAndAppliesDefaultsAndEncoding(t *testing.T) {
-	result, res := Mapping(Vars{
+	result, res := run(Vars{
 		"ids": {
 			Type:     "[int]",
 			Required: true,
@@ -130,7 +130,7 @@ func TestMappingParsesStructuredTextAndAppliesDefaultsAndEncoding(t *testing.T) 
 		"other_ids": []string{"3", "4"},
 		"profile":   `{"name":"alice"}`,
 	})
-	if res != nil && res.Fail() {
+	if res != nil {
 		t.Fatal(res)
 	}
 	ids, ok := result["ids"].([]any)
@@ -151,7 +151,7 @@ func TestMappingParsesStructuredTextAndAppliesDefaultsAndEncoding(t *testing.T) 
 	if token, ok := result["token"].([]byte); !ok || string(token) != "abc" {
 		t.Fatalf("token = %#v", result["token"])
 	}
-	result, res = Mapping(Vars{
+	result, res = run(Vars{
 		"limit": {Type: "int", Default: 9},
 	}, Map{"limit": ""})
 	if res != nil || result["limit"] != int64(9) {
@@ -160,22 +160,22 @@ func TestMappingParsesStructuredTextAndAppliesDefaultsAndEncoding(t *testing.T) 
 }
 
 func TestMappingTreatsEmptyCollectionsAsMissingRequiredValues(t *testing.T) {
-	_, res := Mapping(Vars{
+	_, res := run(Vars{
 		"items": {Type: "[int]", Required: true},
 	}, Map{"items": []int{}})
-	if res == nil || res.Status() != "missing argument: items" {
+	if res == nil || res.Message != "missing argument: items" {
 		t.Fatalf("empty collection result = %#v", res)
 	}
-	_, res = Mapping(Vars{
+	_, res = run(Vars{
 		"items": {Type: "[int]", Required: true},
 	}, Map{"items": "[]"})
-	if res == nil || res.Status() != "missing argument: items" {
+	if res == nil || res.Message != "missing argument: items" {
 		t.Fatalf("empty encoded collection result = %#v", res)
 	}
 }
 
 func TestMappingIsDeterministicAndPreservesOptionalNil(t *testing.T) {
-	result, res := Mapping(Vars{"optional": {Type: "string"}}, Map{"optional": nil})
+	result, res := run(Vars{"optional": {Type: "string"}}, Map{"optional": nil})
 	if res != nil {
 		t.Fatal(res)
 	}
@@ -183,62 +183,42 @@ func TestMappingIsDeterministicAndPreservesOptionalNil(t *testing.T) {
 	if !exists || value != nil {
 		t.Fatalf("optional nil = %#v", result["optional"])
 	}
-	result, res = Mapping(Vars{"optional": {Type: "string", Nullable: true}}, nil)
+	result, res = run(Vars{"optional": {Type: "string", Nullable: true}}, nil)
 	if res != nil {
 		t.Fatal(res)
 	}
 	if _, exists = result["optional"]; exists {
 		t.Fatalf("missing nullable field should be omitted: %#v", result)
 	}
-	_, res = Mapping(Vars{
+	_, res = run(Vars{
 		"z": {Required: true},
 		"a": {Required: true},
 	}, nil)
-	if res == nil || res.Status() != "missing argument: a" {
+	if res == nil || res.Message != "missing argument: a" {
 		t.Fatalf("mapping error = %#v, want first key a", res)
 	}
 }
 
-func TestRuntimeLanguageSelection(t *testing.T) {
-	rt := testRuntime()
-	Register("zh-CN", Language{
-		Accepts: []string{"zh", "zh-CN"},
-		Strings: Map{"hello_world": "你好，%s"},
-	})
-	if err := rt.Setup(context.Background()); err != nil {
+func TestMappingJSONIntegerNumbers(t *testing.T) {
+	decoded, err := codec.New().Decode("json", `{"price":1000000,"unsigned":1e6,"prices":[1000000,1e6,1000000.0],"item":{"price":1000000}}`, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close(context.Background())
-	if got := rt.DetectLanguage("en-US, zh-CN;q=0.9"); got != "zh-CN" {
-		t.Fatalf("language = %q", got)
+	mapped, result := run(Vars{
+		"price":    {Type: "int", Required: true},
+		"unsigned": {Type: "uint64"},
+		"prices":   {Type: "[int64]"},
+		"item":     {Children: Vars{"price": {Type: "int64"}}},
+	}, decoded.(Map))
+	if result != nil {
+		t.Fatal(result)
 	}
-	if got := rt.String("zh-CN", "hello.world", "Dubi"); got != "你好，Dubi" {
-		t.Fatalf("translation = %q", got)
+	if mapped["price"] != int64(1000000) || mapped["unsigned"] != uint64(1000000) || mapped["item"].(Map)["price"] != int64(1000000) {
+		t.Fatalf("mapped values: %#v", mapped)
 	}
-	meta := NewContext(context.Background())
-	meta.Language("zh-CN")
-	if got := meta.String("hello.world", "Dubi"); got != "你好，Dubi" {
-		t.Fatalf("meta translation = %q", got)
-	}
-}
-
-func TestResultRegistersStatusAndLanguageText(t *testing.T) {
-	invalidEmail := Result(91, "test.invalid.email", "无效电子邮箱: %s")
-	if invalidEmail.Code() != 91 || invalidEmail.Status() != "test.invalid.email" {
-		t.Fatalf("result = %#v", invalidEmail)
-	}
-	if got := invalidEmail.With("email").Error(); got != "无效电子邮箱: email" {
-		t.Fatalf("result text = %q", got)
-	}
-	rt := testRuntime()
-	if err := rt.Setup(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close(context.Background())
-	if got := rt.StatusCode("test.invalid.email"); got != 91 {
-		t.Fatalf("status code = %d", got)
-	}
-	if got := rt.String("default", "test.invalid.email", "email"); got != "无效电子邮箱: email" {
-		t.Fatalf("runtime text = %q", got)
+	for _, value := range mapped["prices"].([]any) {
+		if value != int64(1000000) {
+			t.Fatalf("mapped price: %#v", value)
+		}
 	}
 }

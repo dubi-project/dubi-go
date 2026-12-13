@@ -10,19 +10,19 @@ import (
 
 func TestConfigFileIdentityAndConnectionOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	data := `{"dubi":{"role":"file-role","profile":"file-profile","node":"file-node","endpoint":"file:7714","token":"file-token"},"web":{"port":8080}}`
+	data := `{"dubi":{"project":"file-project","profile":"file-profile","node":"file-node","endpoint":"file:7714","token":"file-token"},"web":{"port":8080}}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DUBI_CONFIG", path)
-	rt := testRuntime(WithRole("override-role"), WithNode("override-node"), WithProfile("option-profile"), WithEndpoint("override:7714"))
+	rt := testRuntime(WithProject("override-project"), WithNode("override-node"), WithProfile("option-profile"), WithEndpoint("override:7714"))
 	rt.mu.Lock()
 	err := rt.loadConfig()
 	rt.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rt.Identity(), (Identity{Role: "override-role", Profile: "option-profile", Node: "override-node"}); got != want {
+	if got, want := rt.Identity(), (Identity{Project: "override-project", Profile: "option-profile", Node: "override-node"}); got != want {
 		t.Fatalf("runtime identity = %#v, want %#v", got, want)
 	}
 	// Options win over the file; the file fills what is still missing.
@@ -42,44 +42,6 @@ func TestConfigFileIdentityAndConnectionOverride(t *testing.T) {
 	}
 }
 
-func TestDecodeConfigFormats(t *testing.T) {
-	cases := []struct {
-		name string
-		ext  string
-		data string
-		want any
-	}{
-		{name: "json", ext: ".json", data: `{"web":{"port":8080}}`, want: float64(8080)},
-		{name: "toml", ext: ".toml", data: "[web]\nport = 8080\n", want: int64(8080)},
-		{name: "yaml", ext: ".yaml", data: "web:\n  port: 8080\n", want: 8080},
-	}
-	for _, item := range cases {
-		t.Run(item.name, func(t *testing.T) {
-			config, err := decodeConfig([]byte(item.data), item.ext)
-			if err != nil {
-				t.Fatal(err)
-			}
-			web, ok := config["web"].(Map)
-			if !ok {
-				t.Fatalf("web section = %#v", config["web"])
-			}
-			if web["port"] != item.want {
-				t.Fatalf("port = %#v (%T), want %#v (%T)", web["port"], web["port"], item.want, item.want)
-			}
-		})
-	}
-}
-
-func TestConfigValueOverridesNestedPath(t *testing.T) {
-	config := Map{}
-	setConfigPath(config, "http.port", int64(9000))
-	setConfigPath(config, "http.cookie.name", "session")
-	http := config["http"].(Map)
-	if http["port"] != int64(9000) || http["cookie"].(Map)["name"] != "session" {
-		t.Fatalf("config = %#v", config)
-	}
-}
-
 func TestConfigFileProvidesRuntimeProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dubi.json")
 	data := `{"dubi":{"profile":"web"},"profiles":{"web":{"include":["core:method:*"]}}}`
@@ -96,5 +58,18 @@ func TestConfigFileProvidesRuntimeProfile(t *testing.T) {
 	defer rt.End()
 	if got, want := entryKeys(rt.Entries()), []string{"core:method:user.get"}; len(got) != len(want) || got[0] != want[0] {
 		t.Fatalf("config profile entries = %v, want %v", got, want)
+	}
+}
+
+func TestTokenAloneUsesDefaultEndpoint(t *testing.T) {
+	rt := testRuntime(WithToken("dev-token"))
+	if !rt.Connected() {
+		t.Fatal("a Token without an endpoint must count as connected")
+	}
+	if got := rt.Endpoints(); len(got) != 1 || got[0] != DefaultEndpoint {
+		t.Fatalf("endpoints = %v, want %s", got, DefaultEndpoint)
+	}
+	if rt := testRuntime(WithEndpoint("https://dubi.example:7714")); rt.Connected() {
+		t.Fatal("an endpoint without a Token must not count as connected")
 	}
 }

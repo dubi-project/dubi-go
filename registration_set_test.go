@@ -17,7 +17,7 @@ func TestFoundationRegistrationSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scope := range []string{"basic:type", "codec", "basic:status"} {
-		if _, ok := LookupScope(scope, "custom"); !ok {
+		if _, ok := (moduleHost{}).LookupScope(scope, "custom"); !ok {
 			t.Errorf("missing %s:custom", scope)
 		}
 	}

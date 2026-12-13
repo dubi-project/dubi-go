@@ -74,7 +74,7 @@ are no listeners. Unknown names return `ErrNotificationNotFound`. Listen does no
 implicitly register a Notification. You may declare listeners before the producer
 contract is registered, but cannot send until that contract exists.
 
-Before invoking any BUS Hook, Notify applies the Notification Args mapping,
+Before handing it to the BUS, Notify applies the Notification Args mapping,
 including defaults, conversion and validation. A failed validation is returned
 as an error (the underlying Res) and no delivery is submitted. If Args is empty,
 the payload is passed through as a detached snapshot. On receipt, each Service
@@ -101,7 +101,7 @@ a failed Res when missing, and memory Enqueue returns `ErrBusNoService`.
 The effective Dispatch/Notify group is the first nonempty value:
 
 ```text
-Service.Group -> Identity.Role -> Identity.Tenant -> "dubi"
+Service.Group -> Identity.Project（默认 "default"）
 ```
 
 For independent notification effects such as mail and audit, declare different
@@ -187,62 +187,10 @@ from inside a BUS callback that shutdown would have to join.
 does not provide durable delivery or exactly-once execution. A server-backed or
 external durable BUS is required for persisted tasks.
 
-## External Hook
+## 跨进程
 
-A module implements `dubi.Module` and `dubi.BusHook`, then mounts normally:
-
-```go
-var module = &Module{}
-var host = dubi.Mount(module)
-```
-
-Mount automatically recognizes BusHook. Mounting the same instance again is a
-no-op; a second external BUS implementation is a conflict. The memory BUS is
-neither allocated nor started when an external hook is selected.
-
-The hook implements Request, Broadcast, Dispatch, Enqueue, and Notify, each taking
-`(*dubi.Context, string, base.Map)`. Request returns `(base.Map, base.Res)`;
-the other methods return error. Hook methods receive detached metadata/payload
-snapshots, but their admission context ends on return: asynchronous implementations
-must transfer accepted work to their own lifecycle context and snapshot anything
-they retain. Subscription routing, group delivery, task execution and retry
-scheduling belong to the implementation. The sender need not know any recipients.
-For Notify, the receiving subscription already identifies the service: create a
-task for that binding and use the same executor as incoming Enqueue deliveries.
-No additional service selection or queue publish is required. Retries use the
-original task ID and service name rather than sending the notification again. Preserve the notification name as provenance, not as the
-retry destination. Do not call public Enqueue for every retry: that would create
-a new task and reset its ID/attempt budget.
-
-During Setup, `host.Services()` returns the Profile-selected catalog with resolved
-Listens/groups and retry delays. Notification definitions are available through
-`dubi.Notifications()`; the main package validates Notify before calling the hook. During delivery, use:
-
-```go
-data, result, found := host.InvokeLocalService(meta, registrationName, value)
-```
-
-This executes exactly one attempt of that local Service; it never routes back
-into BUS, selects a group/listener, schedules retries, or selects a same-named
-Method. Incoming delivery does not require a local Notification declaration;
-that contract is validated by the producer. The Service still validates its Args. For a decoded remote delivery, the optional last
-argument `dubi.BusDelivery{ID: taskID, Attempt: attempt}` restores the ID and
-1-based queue attempt on a copied Context. Omit Attempt (zero) for non-queue calls.
-Business code still cannot overwrite `ctx.Id()`.
-
-Host deliveries are available after Start, recover Action panics into failed
-results, and participate in BUS shutdown cancellation/joining. Delivery attempts
-after Stop are rejected instead of executing against closed module resources.
-
-Hook modules own connections, consumer start/stop,
-and delivery shutdown through the normal module lifecycle. Their Stop must join
-consumers before dependencies close. A hook may optionally expose
-`Failures() []dubi.BusFailure` for `dubi.BusFailures()`.
-
-Selection order is external Hook, configured Dubi Server, then built-in memory.
-The Dubi Server transport is reserved but not implemented: configured endpoints
-without an external hook produce `ErrBusServerUnavailable` during Setup rather
-than silently using local delivery. External hooks take precedence over endpoints.
+BUS 不可插拔。内存 BUS 只在进程内投递；跨进程的 BUS 会直接做在 dubi-go 里，
+基于 DUBI 的消息能力，连上 DUBI 时自动使用，业务代码不变。
 
 ## NATS Core transport boundary
 

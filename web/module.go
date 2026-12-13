@@ -50,9 +50,7 @@ var (
 	host dubi.Host
 )
 
-func init() {
-	host = dubi.Mount(module)
-}
+func init() { host = dubi.Mount(module) }
 
 var _ dubi.Module = (*Module)(nil)
 
@@ -483,11 +481,11 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 					routeSettings := mergeMap(baseSettings, handler.Settings)
 					var argumentPlan *dubi.MappingPlan
 					if len(handler.Args) > 0 {
-						argumentPlan = dubi.PrepareMapping(handler.Args)
+						argumentPlan = host.PrepareMapping(handler.Args)
 					}
 					var responsePlan *dubi.MappingPlan
 					if len(handler.Data) > 0 {
-						responsePlan = dubi.PrepareMapping(handler.Data)
+						responsePlan = host.PrepareMapping(handler.Data)
 					}
 					actions := append([]func(*Context){}, handler.Actions...)
 					if handler.Action != nil {
@@ -536,7 +534,7 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 						}
 						ctx.Args = assignMap(ctx.Args, values)
 						if len(handler.Args) > 0 {
-							args, result := dubi.ApplyMapping(argumentPlan, values)
+							args, result := host.ApplyMapping(argumentPlan, values)
 							if result != nil && result.Fail() {
 								ctx.Failed(result)
 								return
@@ -1194,7 +1192,7 @@ func requestToken(ctx *Context) string {
 		}
 		return value
 	}
-	if cookie, err := ctx.HTTP.Request.Cookie(dubi.AuthCookieName()); err == nil {
+	if cookie, err := ctx.HTTP.Request.Cookie(host.AuthCookieName()); err == nil {
 		return strings.TrimSpace(cookie.Value)
 	}
 	return ""

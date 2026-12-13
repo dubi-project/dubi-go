@@ -9,9 +9,7 @@ var (
 	host   dubi.Host
 )
 
-func init() {
-	host = dubi.Mount(module)
-}
+func init() { host = dubi.Mount(module) }
 
 // Host returns the host created when this package was mounted.
 func Host() dubi.Host { return host }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 type memoryBusOptions struct{ workers, capacity int }
@@ -52,8 +53,8 @@ func parseMemoryBusOptions(config Map) (memoryBusOptions, error) {
 
 type memoryBus struct {
 	mu        sync.Mutex
-	services  map[string][]ServiceInfo
-	listeners map[string][]ServiceInfo
+	services  map[string][]serviceInfo
+	listeners map[string][]serviceInfo
 	cursors   map[string]uint64
 	ctx       context.Context
 	ready     bool
@@ -64,9 +65,9 @@ type memoryBus struct {
 	failures  []BusFailure
 }
 
-func newMemoryBus(services []ServiceInfo, options memoryBusOptions) *memoryBus {
+func newMemoryBus(services []serviceInfo, options memoryBusOptions) *memoryBus {
 	b := &memoryBus{
-		services: make(map[string][]ServiceInfo), listeners: make(map[string][]ServiceInfo), cursors: make(map[string]uint64),
+		services: make(map[string][]serviceInfo), listeners: make(map[string][]serviceInfo), cursors: make(map[string]uint64),
 		workers: make(chan struct{}, options.workers), capacity: options.capacity,
 	}
 	for _, service := range services {
@@ -91,7 +92,7 @@ func (b *memoryBus) stop() {
 	b.active.Wait()
 }
 
-func (b *memoryBus) choose(key string, services []ServiceInfo) ServiceInfo {
+func (b *memoryBus) choose(key string, services []serviceInfo) serviceInfo {
 	index := b.cursors[key] % uint64(len(services))
 	b.cursors[key]++
 	return services[index]
@@ -146,16 +147,16 @@ func (b *memoryBus) submit(meta *Context, mode, name string, value Map) error {
 		}
 		return nil // Fire-and-forget notifications without subscribers are dropped.
 	}
-	var selected []ServiceInfo
+	var selected []serviceInfo
 	switch mode {
 	case "broadcast":
 		selected = services
 	case "enqueue":
-		selected = []ServiceInfo{b.choose("enqueue:"+name, services)}
+		selected = []serviceInfo{b.choose("enqueue:"+name, services)}
 	case "dispatch", "notify":
 		// Emulate broker queue-group delivery in memory. This selection is local
-		// to this implementation; external hooks bind their own subscriptions.
-		groups := make(map[string][]ServiceInfo)
+		// to this implementation.
+		groups := make(map[string][]serviceInfo)
 		for _, service := range services {
 			groups[service.Group] = append(groups[service.Group], service)
 		}
@@ -188,13 +189,13 @@ func (b *memoryBus) submit(meta *Context, mode, name string, value Map) error {
 		// task executor as Enqueue without another send or recipient selection.
 		// Detach from the entry request lifetime, including pooled Web Context.
 		snapshot := copyBusContext(meta, lifetime, true)
-		payload := cloneConfigMap(value)
+		payload := config.Clone(value)
 		go b.run(snapshot, service, payload, queue, notification)
 	}
 	return nil
 }
 
-func (b *memoryBus) run(meta *Context, service ServiceInfo, payload Map, queue bool, notification string) {
+func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue bool, notification string) {
 	defer func() {
 		b.mu.Lock()
 		b.pending--
@@ -220,7 +221,7 @@ func (b *memoryBus) run(meta *Context, service ServiceInfo, payload Map, queue b
 		if queue {
 			invocation.attempt = attempt
 		}
-		_, result := invokeBusService(invocation, service.Name, cloneConfigMap(payload))
+		_, result := invokeBusService(invocation, service.Name, config.Clone(payload))
 		<-b.workers
 		if result == nil || result.OK() {
 			return
@@ -248,7 +249,7 @@ func (b *memoryBus) run(meta *Context, service ServiceInfo, payload Map, queue b
 }
 
 func invokeBusService(meta *Context, name string, value Map) (Map, Res) {
-	data, result, _ := (moduleHost{}).InvokeLocalService(meta, name, value)
+	data, result, _ := deliverLocal(meta, name, value)
 	return data, result
 }
 
@@ -269,7 +270,7 @@ func (b *memoryBus) Failures() []BusFailure {
 	defer b.mu.Unlock()
 	failures := append([]BusFailure(nil), b.failures...)
 	for i := range failures {
-		failures[i].Value = cloneConfigMap(failures[i].Value)
+		failures[i].Value = config.Clone(failures[i].Value)
 	}
 	return failures
 }

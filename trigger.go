@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 const (
@@ -44,16 +45,16 @@ func (c *coreModule) registerTrigger(name string, definition Trigger) {
 	}
 	definition.Args = cloneTriggerVars(definition.Args, false)
 	definition.Data = cloneTriggerVars(definition.Data, false)
-	definition.Settings = cloneConfigMap(definition.Settings)
+	definition.Settings = config.Clone(definition.Settings)
 	c.triggers[name] = append(c.triggers[name], definition)
 }
 
 func cloneTriggerVars(fields Vars, optional bool) Vars {
 	fields = fields.Clone()
 	for name, field := range fields {
-		field.Default = cloneConfigValue(field.Default)
-		field.Settings = cloneConfigMap(field.Settings)
-		field.Options = cloneConfigMap(field.Options)
+		field.Default = config.CloneValue(field.Default)
+		field.Settings = config.Clone(field.Settings)
+		field.Options = config.Clone(field.Options)
 		field.Children = cloneTriggerVars(field.Children, optional)
 		if optional {
 			field.Required = false

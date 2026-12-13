@@ -281,12 +281,12 @@ func (ctx *Context) Auth(payload ...Map) string {
 	}
 	if ctx.HTTP.Request != nil && ctx.HTTP.Response != nil {
 		cookie := &stdhttp.Cookie{
-			Name:     dubi.AuthCookieName(),
+			Name:     host.AuthCookieName(),
 			Value:    token,
 			Path:     "/",
 			HttpOnly: true,
 			SameSite: stdhttp.SameSiteLaxMode,
-			MaxAge:   int(dubi.AuthTTL() / time.Second),
+			MaxAge:   int(host.AuthTTL() / time.Second),
 			Secure:   ctx.HTTP.Request.TLS != nil,
 		}
 		ctx.SetCookie(cookie)
@@ -380,6 +380,7 @@ func (ctx *Context) Next() {
 // Abort stops the current HTTP filter/action chain.
 func (ctx *Context) Abort() { ctx.index = len(ctx.nexts) }
 
+// Error answers with the error handler (500).
 func (ctx *Context) Error(results ...Res) {
 	ctx.outcome("error", stdhttp.StatusInternalServerError, "error", results...)
 }
@@ -451,7 +452,7 @@ func initContext(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.R
 	}
 	language := ""
 	ajax := request.Header.Get("X-Requested-With") != "" || request.Header.Get("Ajax") != ""
-	language = dubi.DetectLanguage(request.Header.Get("Accept-Language"))
+	language = host.DetectLanguage(request.Header.Get("Accept-Language"))
 	meta := (&ctx.base).Reset(request.Context())
 	meta.Language(language)
 	output := responseWriterPool.Get().(*responseWriter)

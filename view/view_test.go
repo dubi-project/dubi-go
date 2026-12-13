@@ -241,7 +241,7 @@ func TestHelperRegistrationIgnoresProfile(t *testing.T) {
 	if err != nil || output != "Hello Ada" {
 		t.Fatalf("profile output = %q, %v", output, err)
 	}
-	if _, exists := dubi.LookupScope("view:helper", "hello"); !exists {
+	if _, exists := host.LookupScope("view:helper", "hello"); !exists {
 		t.Fatal("helper scope is missing")
 	}
 	if err := dubi.End(); err != nil {

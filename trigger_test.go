@@ -52,6 +52,7 @@ func (m *triggerProbeModule) Close(ctx *Context) error {
 }
 
 var triggerProbe = &triggerProbeModule{}
+
 var triggerHost Host
 
 func init() { triggerHost = Mount(triggerProbe) }
@@ -163,10 +164,10 @@ func TestHostAndLifecycleTriggers(t *testing.T) {
 	for _, phase := range []string{"setup", "open", "start", "stop"} {
 		Register("probe."+phase, Trigger{Action: func(ctx *Context) { phases = append(phases, ctx.Name) }})
 	}
-	triggerProbe.setup = func(*Context) error { triggerHost.SyncToggle("probe.setup"); return nil }
-	triggerProbe.open = func(*Context) error { triggerHost.SyncToggle("probe.open"); return nil }
-	triggerProbe.start = func(*Context) error { triggerHost.SyncToggle("probe.start"); started.Store(true); return nil }
-	triggerProbe.stop = func(*Context) error { triggerHost.SyncToggle("probe.stop"); stopped.Store(true); return nil }
+	triggerProbe.setup = func(*Context) error { SyncToggle("probe.setup"); return nil }
+	triggerProbe.open = func(*Context) error { SyncToggle("probe.open"); return nil }
+	triggerProbe.start = func(*Context) error { SyncToggle("probe.start"); started.Store(true); return nil }
+	triggerProbe.stop = func(*Context) error { SyncToggle("probe.stop"); stopped.Store(true); return nil }
 	Register(START, Trigger{Action: func(*Context) {
 		if !started.Load() {
 			t.Error("START ran before module Start")
@@ -177,7 +178,7 @@ func TestHostAndLifecycleTriggers(t *testing.T) {
 		if stopped.Load() {
 			t.Error("STOP ran after module Stop")
 		}
-		triggerHost.SyncToggle("probe.start")
+		SyncToggle("probe.start")
 	}})
 	if err := rt.Run(); err != nil {
 		t.Fatal(err)
@@ -219,7 +220,7 @@ func TestToggleIsConcurrentAndSnapshotsPayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	value := Map{"nested": Map{"value": "original"}, "bytes": []byte{1}}
-	triggerHost.Toggle("work", value)
+	Toggle("work", value)
 	one, two := awaitTrigger(t, entered), awaitTrigger(t, entered)
 	if one == two {
 		t.Fatal("callbacks share Meta")
@@ -317,7 +318,7 @@ func TestOpenRollbackJoinsModuleTriggeredCallbacks(t *testing.T) {
 	entered, finished := make(chan struct{}), make(chan struct{})
 	Register("probe.opening", Trigger{Action: func(ctx *Context) { close(entered); <-ctx.Done(); close(finished) }})
 	triggerProbe.open = func(*Context) error {
-		triggerHost.Toggle("probe.opening")
+		Toggle("probe.opening")
 		awaitTrigger(t, entered)
 		return errors.New("open failed")
 	}

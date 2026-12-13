@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // Methods names the local operations contained in a Library.
@@ -47,7 +48,7 @@ func (c *coreModule) registerLibrary(name string, definition Library) {
 	if definition.Name == "" {
 		definition.Name = name
 	}
-	definition.Settings = cloneConfigMap(definition.Settings)
+	definition.Settings = config.Clone(definition.Settings)
 	methods := make(Methods, len(definition.Methods))
 	names := make([]string, 0, len(definition.Methods))
 	for key := range definition.Methods {
@@ -60,7 +61,7 @@ func (c *coreModule) registerLibrary(name string, definition Library) {
 			continue
 		}
 		method := definition.Methods[key]
-		method.Settings = cloneConfigMap(method.Settings)
+		method.Settings = config.Clone(method.Settings)
 		method.Args = method.Args.Clone()
 		method.Data = method.Data.Clone()
 		methods[methodName] = method
@@ -81,12 +82,12 @@ func (m *Context) Library(name string, settings ...Map) *LibraryInvoker {
 	values := Map{}
 	if definition, ok := core.libraries[name]; ok {
 		for key, value := range definition.Settings {
-			values[key] = cloneConfigValue(value)
+			values[key] = config.CloneValue(value)
 		}
 	}
 	for _, overlay := range settings {
 		for key, value := range overlay {
-			values[key] = cloneConfigValue(value)
+			values[key] = config.CloneValue(value)
 		}
 	}
 	return &LibraryInvoker{meta: m, name: name, settings: values}

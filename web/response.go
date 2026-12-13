@@ -178,7 +178,7 @@ func (ctx *Context) prepare() error {
 			var mapped Map
 			var res Res
 			if ctx.responsePlan != nil {
-				mapped, res = dubi.ApplyMapping(ctx.responsePlan, data)
+				mapped, res = host.ApplyMapping(ctx.responsePlan, data)
 			} else {
 				mapped, res = dubi.Mapping(ctx.responseVars, data)
 			}

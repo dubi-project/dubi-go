@@ -1,7 +1,7 @@
 package dubi
 
 import (
-	"fmt"
+	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
 )
@@ -14,12 +14,27 @@ type Host interface {
 	Lookup(name string) (any, bool)
 	Toggle(name string, values ...Map)
 	SyncToggle(name string, values ...Map)
-	// Services returns the Profile-selected catalog, available during Setup.
-	Services() []ServiceInfo
-	// InvokeLocalService executes one attempt for an exact registration name
-	// already bound by the transport subscription. It never routes through BUS,
-	// resolves a notification/group, schedules retries, or executes a Method.
-	InvokeLocalService(meta *Context, name string, value Map, delivery ...BusDelivery) (Map, Res, bool)
+
+	// LookupScope finds a registration by component scope and logical name.
+	LookupScope(scope, name string) (any, bool)
+	// Entries returns the Profile-selected registrations; AllEntries returns
+	// every registration.
+	Entries() []Entry
+	AllEntries() []Entry
+
+	// PrepareMapping compiles a dynamic mapping definition. Plans are safe to
+	// reuse for concurrent requests.
+	PrepareMapping(config Vars) *MappingPlan
+	// ApplyMapping applies a prepared plan.
+	ApplyMapping(plan *MappingPlan, data Map, values ...Map) (Map, Res)
+
+	// AuthCookieName and AuthTTL are the configured auth cookie name and local
+	// Token lifetime.
+	AuthCookieName() string
+	AuthTTL() time.Duration
+	// DetectLanguage resolves an Accept-Language header against the process
+	// language catalog.
+	DetectLanguage(header string, fallback ...string) string
 }
 
 type moduleHost struct{}
@@ -29,27 +44,19 @@ func (moduleHost) Lookup(name string) (any, bool)        { return Lookup(name) }
 func (moduleHost) Toggle(name string, values ...Map)     { Toggle(name, values...) }
 func (moduleHost) SyncToggle(name string, values ...Map) { SyncToggle(name, values...) }
 
-func (moduleHost) Services() []ServiceInfo { return serviceCatalog() }
+func (moduleHost) LookupScope(scope, name string) (any, bool) {
+	return globalRegistry.LookupScope(scope, name)
+}
+func (moduleHost) Entries() []Entry    { return proc().Entries() }
+func (moduleHost) AllEntries() []Entry { return proc().AllEntries() }
 
-func (moduleHost) InvokeLocalService(meta *Context, name string, value Map, delivery ...BusDelivery) (data Map, result Res, found bool) {
-	// Track incoming deliveries as well as outgoing calls. They must stop before
-	// another module can close the resources used by the business Action.
-	_, local, done, err := bus.acquire(meta)
-	if err != nil {
-		return nil, ErrorResult(err), false
-	}
-	defer done()
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			data, result, found = nil, ErrorResult(fmt.Errorf("dubi: service %q panic: %v", name, recovered)), true
-		}
-	}()
-	local.attempt = meta.Attempt()
-	if len(delivery) > 0 {
-		if delivery[0].ID != "" {
-			local.id = delivery[0].ID
-		}
-		local.attempt = delivery[0].Attempt
-	}
-	return proc().invokeLocalService(local, name, value)
+func (moduleHost) PrepareMapping(config Vars) *MappingPlan { return proc().PrepareMapping(config) }
+func (moduleHost) ApplyMapping(plan *MappingPlan, data Map, values ...Map) (Map, Res) {
+	return proc().ApplyMapping(plan, data, values...)
+}
+
+func (moduleHost) AuthCookieName() string { return proc().AuthCookieName() }
+func (moduleHost) AuthTTL() time.Duration { return proc().AuthTTL() }
+func (moduleHost) DetectLanguage(header string, fallback ...string) string {
+	return proc().DetectLanguage(header, fallback...)
 }

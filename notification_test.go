@@ -168,7 +168,7 @@ func TestNotificationCatalogBypassesRegistryAndProfile(t *testing.T) {
 }
 
 func TestNotifyGroupsListenersAndValidatesBeforeDelivery(t *testing.T) {
-	rt := testRuntime(WithRole("worker"))
+	rt := testRuntime(WithProject("worker"))
 	Register("created", Notification{Args: Vars{
 		"id":     {Type: "int", Required: true},
 		"source": {Type: "string", Default: "system"},
@@ -273,47 +273,6 @@ func TestNotificationAndServiceSameNameRemainIndependent(t *testing.T) {
 	}
 	if !reflect.DeepEqual(counts, map[string]int{"same": 4, "listener": 1}) {
 		t.Fatalf("independent addressing = %v", counts)
-	}
-}
-
-func TestNotifyHookReceivesOnlyValidatedPayload(t *testing.T) {
-	rt := testRuntime()
-	hook := &testBusHook{}
-	mountTestBus(t, hook)
-	Register("created", Notification{Args: Vars{
-		"id":       {Type: "int", Required: true},
-		"settings": {Type: "map", Default: Map{"value": "original"}},
-	}})
-	Register("handler", Service{Listen: "created", Listens: []string{"created", "other"}})
-	startTestBus(t, rt)
-	if err := Notify("unknown"); !errors.Is(err, ErrNotificationNotFound) {
-		t.Fatal(err)
-	}
-	if err := Notify("created"); err == nil {
-		t.Fatal("invalid args reached hook")
-	}
-	if len(hook.calls) != 0 {
-		t.Fatalf("hook received invalid notification: %v", hook.calls)
-	}
-	if err := Notify("created", Map{"id": "7"}); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(hook.calls, []string{"notify"}) || fmt.Sprint(hook.notified["id"]) != "7" {
-		t.Fatalf("hook calls/payload = %v, %v", hook.calls, hook.notified)
-	}
-	hook.notified["settings"].(Map)["value"] = "changed by hook"
-	if err := Notify("created", Map{"id": "8"}); err != nil {
-		t.Fatal(err)
-	}
-	if hook.notified["settings"].(Map)["value"] != "original" {
-		t.Fatal("Hook mutated the notification default")
-	}
-	if !reflect.DeepEqual(hook.services[0].Listens, []string{"created", "other"}) {
-		t.Fatalf("hook listeners = %#v", hook.services)
-	}
-	hook.services[0].Listens[0] = "changed"
-	if hook.host.Services()[0].Listens[0] != "created" {
-		t.Fatal("hook catalog exposed listener slice")
 	}
 }
 

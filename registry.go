@@ -238,9 +238,6 @@ func registerValue(name string, value any) {
 
 func Lookup(name string) (any, bool) { return globalRegistry.Lookup(name) }
 
-// LookupScope finds a registration by component scope and logical name.
-func LookupScope(scope, name string) (any, bool) { return globalRegistry.LookupScope(scope, name) }
-
 func (r *Registry) String() string {
 	if r == nil {
 		return "<nil>"

@@ -8,19 +8,33 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
-// Identity describes the process configuration scope. Tenant is never
-// configured: it is the Tenant bound to the DUBI Token, set once connected.
+// DefaultProject is the Project of a process that names none.
+const DefaultProject = "default"
+
+// Identity describes the process. Only the Token must be given; the rest
+// has a default or is learned on connect.
 type Identity struct {
-	Tenant  string
-	Role    string
+	// Tenant is the Tenant bound to the DUBI Token, set once connected. It is
+	// never configured.
+	Tenant string
+	// Project names the process's default Logbase and Cachebase and is the
+	// default BUS group. --project, DUBI_PROJECT or dubi.project; "default".
+	Project string
+	// Profile selects which registrations load. Empty loads all.
 	Profile string
-	Node    string
+	// Node identifies this process among the Project's processes, in log
+	// records and traces: the Profile and a random suffix, such as
+	// "web-k3x9q2" ("node-k3x9q2" without a Profile). --node or DUBI_NODE
+	// names it instead, for a name that survives restarts.
+	Node string
 }
 
-func WithRole(role string) Option {
-	return func(rt *process) { rt.identity.Role = strings.TrimSpace(role) }
+func WithProject(project string) Option {
+	return func(rt *process) { rt.identity.Project = strings.TrimSpace(project) }
 }
 
 func WithProfile(profile string) Option {
@@ -79,11 +93,27 @@ func newWriteScope() string {
 	return hex.EncodeToString(buf)
 }
 
-func defaultNodeID() string {
+// defaultNodeID is the Profile and a suffix drawn once per process.
+func defaultNodeID(profile string) string {
 	processNode.Do(func() {
-		processNode.value = newNodeID()
+		processNode.value = randomBase36(6)
 	})
-	return processNode.value
+	if profile == "" {
+		profile = "node"
+	}
+	return profile + "-" + processNode.value
+}
+
+func randomBase36(n int) string {
+	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		panic("dubi: cannot generate random name: " + err.Error())
+	}
+	for i, b := range buf {
+		buf[i] = digits[int(b)%len(digits)]
+	}
+	return string(buf)
 }
 
 func defaultIdentity() Identity {
@@ -94,36 +124,8 @@ func defaultIdentity() Identity {
 }
 
 func parseIdentity(args []string, getenv func(string) string) Identity {
-	value := func(name string) string {
-		if value, ok := commandValue(args, name); ok {
-			return strings.TrimSpace(value)
-		}
-		return strings.TrimSpace(getenv("DUBI_" + strings.ToUpper(name)))
-	}
-	return Identity{Role: value("role"), Profile: value("profile"), Node: value("node")}
-}
-
-func commandValue(args []string, name string) (string, bool) {
-	prefix := "--" + name
-	value, found := "", false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		if arg == prefix && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
-			value, found = args[i+1], true
-			i++
-		}
-		if strings.HasPrefix(arg, prefix+"=") {
-			value, found = strings.TrimPrefix(arg, prefix+"="), true
-		}
-	}
-	return value, found
-}
-
-func newNodeID() string {
-	return newUniqueID("node")
+	id := config.ParseIdentity(args, getenv)
+	return Identity{Project: id.Project, Profile: id.Profile, Node: id.Node}
 }
 
 func newUniqueID(prefix string) string {

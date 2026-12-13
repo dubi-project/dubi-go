@@ -91,7 +91,7 @@ func TestRouterAuthUsesKindAndCookie(t *testing.T) {
 		t.Fatalf("login status = %d, body = %q", loginResponse.Code, loginResponse.Body.String())
 	}
 	cookies := loginResponse.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != dubi.AuthCookieName() || cookies[0].Value == "" {
+	if len(cookies) != 1 || cookies[0].Name != host.AuthCookieName() || cookies[0].Value == "" {
 		t.Fatalf("auth cookie = %#v", cookies)
 	}
 

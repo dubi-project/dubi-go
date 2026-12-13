@@ -20,12 +20,24 @@ the Token; resources and settings come from DUBI.
 
 ```bash
 DUBI_ENDPOINT=https://dubi.example.com:7714 DUBI_TOKEN=... ./app
+DUBI_TOKEN=... ./app    # a development node on this machine: http://127.0.0.1:7714
 ```
 
-Flags `--dubi-endpoint` / `--dubi-token` and `dubi.Connect(endpoint, token)`
-do the same. A configured but unusable connection stops startup instead of
+Without an endpoint the process connects to `dubi.DefaultEndpoint`, the API
+Gateway of `dubi dev` on this machine. Flags `--dubi-endpoint` /
+`--dubi-token` and `dubi.Connect(endpoint, token)` do the same. A configured but unusable connection stops startup instead of
 running without DUBI. `DUBI_CA` (PEM file) temporarily pins a private cluster
 API CA until Tokens carry its fingerprint.
+
+Everything else is optional:
+
+| | Set by | Default | Used for |
+|---|---|---|---|
+| Project | `--project`, `DUBI_PROJECT`, `dubi.project` | `default` | the default Logbase and Cachebase, the default BUS group |
+| Profile | `dubi.Run("web")`, `--profile`, `DUBI_PROFILE` | all | which registrations load |
+| Node | `--node`, `DUBI_NODE` | Profile + random suffix, e.g. `web-k3x9q2` (`node-…` without a Profile) | telling processes apart in log records and traces |
+
+The Project `default` uses the Tenant's built-in default Cachebase.
 
 ## Capabilities on ctx
 
@@ -38,21 +50,55 @@ its deadline and cancellation reach every DUBI call.
 In an action, `ctx.Input` is the raw input and `ctx.Args` the input after the
 Method's `Args` definition.
 
+Capabilities are grouped by module: `ctx.Cache`, `ctx.Log`. A module's
+methods work on the Project's base; `Base(name)` picks another. The methods
+are the `client` SDK's, without the context argument: each call runs under
+the request, and a write gets a request ID derived from it, so a retried BUS
+task repeats the same writes and the server applies each once.
+
 ```go
-cache := ctx.Cache()            // the Tenant's default Cachebase
-cache.Write("user:1", Map{"name": "alice"}, time.Hour)
-user := cache.Read("user:1")     // nil when missing
-if !cache.Create("lock", ctx.Id()) && cache.Result().Status() == "dubi.version_conflict" {
+_, err := ctx.Cache.Put("user:1", data, client.TTL(time.Hour)) // the Project's Cachebase
+entry, err := ctx.Cache.Get("user:1")      // errors.Is(err, client.ErrNotFound) when missing
+_, err = ctx.Cache.Base("sessions").Put("lock", owner, client.IfAbsent())
+if errors.Is(err, client.ErrVersionConflict) {
 	// someone else holds it
 }
-if cache.Result().Status() == "dubi.outcome_unknown" {
-	cache.Resend() // same request ID: takes effect at most once
+r, err := ctx.Cache.Increment("pv", 1)
+if errors.Is(err, client.ErrUncertain) {
+	r, err = client.Resend[client.CounterResult](ctx, err) // same request ID: applied at most once
 }
 ```
 
-DUBI error codes are statuses named `dubi.<code>`. `dubi.outcome_unknown` means
-a write may have committed; it is retriable only through `Resend`, never by
+Values are bytes; encoding them is the caller's choice. `client.ErrUncertain`
+means a write may have committed: resolve it with `client.Resend`, never by
 issuing a new write.
+
+## Logging
+
+```go
+ctx.Log.Info("order paid", "order", id, "amount", 99)
+ctx.Log.Warn("payment slow", Map{"order": id, "ms": 1800})
+ctx.Log.Error("payment failed", "err", err)
+ctx.Log.Debug("cart", "items", n)                  // skipped unless log.level is debug
+ctx.Log.Logger().With("user", uid).Info("login")   // the same output as a *slog.Logger
+ctx.Log.Base("audit").Info("refund", "order", id)  // another Logbase
+page, err := ctx.Log.Query(client.LogQuery{Query: "level:error"})
+dubi.Info("cache warmed", "keys", n)               // a process record, outside any request
+```
+
+Arguments follow `log/slog` (key-value pairs or `slog.Attr`); a `Map` adds its
+entries. Records print to the console and, once connected, go to the DUBI
+Logbase in the background: a log call never waits for the network, a full
+queue drops and counts records, and `End` flushes. Each record carries
+`_msg`, `_time`, `level` (`debug`, `info`, `warn`, `error`), `node`, and in a
+request `request_id`, `trace_id`, `span_id` and `call`.
+
+```yaml
+log:
+  level: info       # debug, info, warn or error
+  console: true     # also print to stderr
+  logbase: orders   # default: the Project's Logbase
+```
 
 ## Framework
 
@@ -96,8 +142,8 @@ definitions for documentation. Definitions may be replaced even after startup;
 `Reset` clears them. `Invoke` remains local-first with BUS Request fallback.
 
 The built-in memory BUS implements all five calls on both `dubi` and `dubi.Context`.
-A mounted module implementing `BusHook` takes over delivery; Notify registration
-and argument checks remain in the main package. See the [BUS documentation](docs/bus.md)
+It is not pluggable: a cross-process BUS will be built into dubi-go on DUBI.
+See the [BUS documentation](docs/bus.md)
 and [runnable example](examples/bus). The memory queue is not persistent.
 
 Shared dynamic values live in [`base`](base): `base.Any`, `base.Map`,

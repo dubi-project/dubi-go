@@ -1,8 +1,10 @@
 package dubi
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -29,6 +31,8 @@ type fakeDubi struct {
 	failNext int
 	// tick is the next logical Snowflake position leased by /v1/ids.
 	tick uint64
+	// logs holds appended Log records by Logbase name.
+	logs map[string][]map[string]any
 }
 
 type fakeEntry struct {
@@ -155,6 +159,32 @@ func (f *fakeDubi) serve(w http.ResponseWriter, r *http.Request) {
 			delete(f.entries, name)
 			status, out = 200, map[string]any{"request_id": id, "deleted": exists}
 		}
+	case strings.HasPrefix(r.URL.Path, "/v1/log/logbases/") && strings.HasSuffix(r.URL.Path, "/append"):
+		name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/log/logbases/"), "/append")
+		var body io.Reader = r.Body
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			z, err := gzip.NewReader(r.Body)
+			if err != nil {
+				f.fail(w, 400, "invalid_request")
+				return
+			}
+			body = z
+		}
+		raw, _ := io.ReadAll(body)
+		items := []map[string]any{}
+		for i, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var record map[string]any
+			if json.Unmarshal([]byte(line), &record) != nil {
+				f.fail(w, 400, "invalid_request")
+				return
+			}
+			if f.logs == nil {
+				f.logs = map[string][]map[string]any{}
+			}
+			f.logs[name] = append(f.logs[name], record)
+			items = append(items, map[string]any{"index": i, "id": id + "-" + strconv.Itoa(i), "status": "committed"})
+		}
+		status, out = 200, map[string]any{"logbase_id": "lb_" + name, "items": items, "complete": true}
 	case r.URL.Path == "/v1/cache/increment":
 		var m struct {
 			Delta string `json:"delta"`

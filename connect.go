@@ -10,6 +10,7 @@ import (
 
 	. "github.com/dubi-project/dubi-go/base"
 	"github.com/dubi-project/dubi-go/client"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // connection is the process's verified link to DUBI. The Tenant comes from the
@@ -34,7 +35,7 @@ type connectionState struct {
 func Connect(endpoint, token string) error {
 	rt := proc()
 	rt.mu.Lock()
-	rt.bootstrap.Endpoints = cleanEndpoints([]string{endpoint})
+	rt.bootstrap.Endpoints = config.SplitList([]string{endpoint})
 	rt.bootstrap.Token = strings.TrimSpace(token)
 	rt.mu.Unlock()
 	rt.resetConnection()
@@ -44,13 +45,14 @@ func Connect(endpoint, token string) error {
 	return nil
 }
 
-// Connected reports whether the process has an endpoint and Token to use.
+// Connected reports whether the process has a Token to use; the endpoint
+// defaults to DefaultEndpoint.
 func Connected() bool { return proc().Connected() }
 
 func (rt *process) Connected() bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return len(rt.bootstrap.Endpoints) > 0 && rt.bootstrap.Token != ""
+	return rt.bootstrap.Token != ""
 }
 
 // connect returns the verified connection, creating it on first use. A failed
@@ -64,16 +66,16 @@ func (rt *process) connect(ctx context.Context) (*connection, Res) {
 	rt.mu.Lock()
 	b := rt.bootstrap
 	rt.mu.Unlock()
-	if len(b.Endpoints) == 0 && b.Token == "" {
-		return nil, resNotConnected
-	}
-	if len(b.Endpoints) == 0 || b.Token == "" {
+	if b.Token == "" {
+		if len(b.Endpoints) == 0 {
+			return nil, resNotConnected
+		}
 		return nil, resConnectInvalid
 	}
 	if b.caErr != nil {
 		return nil, resConnectInvalid.With(b.caErr.Error())
 	}
-	c, err := client.New(client.Options{Endpoints: b.Endpoints, Token: b.Token, CA: b.CA})
+	c, err := client.New(client.Options{Endpoints: b.endpoints(), Token: b.Token, CA: b.CA})
 	if err != nil {
 		return nil, resConnectInvalid.With(err.Error())
 	}

@@ -60,11 +60,11 @@ func BenchmarkMappingPrepared(b *testing.B) {
 			"age":  {Type: "int"},
 		}},
 	}
-	plan := dubi.PrepareMapping(definition)
+	plan := host.PrepareMapping(definition)
 	data := Map{"user": Map{"name": "Ada", "age": "36"}}
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		_, _ = dubi.ApplyMapping(plan, data)
+		_, _ = host.ApplyMapping(plan, data)
 	}
 }
 

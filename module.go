@@ -12,7 +12,7 @@ var mounted struct {
 }
 
 // Mount attaches a singleton module to the process-wide module set and
-// returns its host. Mounting the same module again is a no-op. Once Setup has
+// returns its Host. Mounting the same module again is a no-op. Once Setup has
 // started, mounting any new module panics because it would miss the lifecycle.
 func Mount(module Module) Host {
 	if module == nil || isNilModule(module) {
@@ -26,13 +26,6 @@ func Mount(module Module) Host {
 	for _, existing := range mounted.items {
 		if sameModule(existing, module) {
 			return moduleHost{}
-		}
-	}
-	if _, ok := module.(BusHook); ok {
-		for _, existing := range mounted.items {
-			if _, taken := existing.(BusHook); taken {
-				panic("dubi: BUS hook is already mounted")
-			}
 		}
 	}
 	mounted.items = append(mounted.items, module)
