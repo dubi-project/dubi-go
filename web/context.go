@@ -266,21 +266,9 @@ func (ctx *Context) SetCookieValue(name, value string, maxAge ...time.Duration) 
 // it to the process module's configured auth cookie. The token is also returned for
 // clients that prefer an Authorization header or a response body.
 func (ctx *Context) Auth(payload ...Map) string {
-	var value Map
-	if len(payload) > 0 {
-		value = payload[0]
-	}
-	token, err := ctx.SignToken(dubi.Token{
-		Auth:    true,
-		Kind:    ctx.Config.Kind,
-		Payload: value,
-	})
-	if err != nil {
-		ctx.Error(dubi.ErrorResult(err))
-		return ""
-	}
-	if ctx.HTTP.Request != nil && ctx.HTTP.Response != nil {
-		cookie := &stdhttp.Cookie{
+	token := ctx.issue(true, payload)
+	if token != "" && ctx.HTTP.Request != nil && ctx.HTTP.Response != nil {
+		ctx.SetCookie(&stdhttp.Cookie{
 			Name:     host.AuthCookieName(),
 			Value:    token,
 			Path:     "/",
@@ -288,8 +276,7 @@ func (ctx *Context) Auth(payload ...Map) string {
 			SameSite: stdhttp.SameSiteLaxMode,
 			MaxAge:   int(host.AuthTTL() / time.Second),
 			Secure:   ctx.HTTP.Request.TLS != nil,
-		}
-		ctx.SetCookie(cookie)
+		})
 	}
 	return token
 }
@@ -297,15 +284,14 @@ func (ctx *Context) Auth(payload ...Map) string {
 // Sign issues a signed but unauthenticated Token using the current
 // Router.Kind. It is useful for callbacks and other routes that require
 // integrity without a logged-in identity.
-func (ctx *Context) Sign(payload ...Map) string {
+func (ctx *Context) Sign(payload ...Map) string { return ctx.issue(false, payload) }
+
+func (ctx *Context) issue(auth bool, payload []Map) string {
 	var value Map
 	if len(payload) > 0 {
 		value = payload[0]
 	}
-	token, err := ctx.SignToken(dubi.Token{
-		Kind:    ctx.Config.Kind,
-		Payload: value,
-	})
+	token, err := ctx.SignToken(dubi.Token{Auth: auth, Kind: ctx.Config.Kind, Payload: value})
 	if err != nil {
 		ctx.Error(dubi.ErrorResult(err))
 		return ""
@@ -382,31 +368,30 @@ func (ctx *Context) Abort() { ctx.index = len(ctx.nexts) }
 
 // Error answers with the error handler (500).
 func (ctx *Context) Error(results ...Res) {
-	ctx.outcome("error", stdhttp.StatusInternalServerError, "error", results...)
+	ctx.outcome("error", stdhttp.StatusInternalServerError, resultError, results)
 }
 
 func (ctx *Context) NotFound() {
-	ctx.outcome("notfound", stdhttp.StatusNotFound, "notfound", resultNotFound)
+	ctx.outcome("notfound", stdhttp.StatusNotFound, resultNotFound, nil)
 }
 
 func (ctx *Context) Failed(results ...Res) {
-	ctx.outcome("failed", stdhttp.StatusBadRequest, "failed", results...)
+	ctx.outcome("failed", stdhttp.StatusBadRequest, resultFailed, results)
 }
 
 func (ctx *Context) Unauthed(results ...Res) {
-	ctx.outcome("unauthed", stdhttp.StatusUnauthorized, "unauthed", results...)
+	ctx.outcome("unauthed", stdhttp.StatusUnauthorized, resultUnauthed, results)
 }
 
 func (ctx *Context) Unsigned(results ...Res) {
-	ctx.outcome("unsigned", stdhttp.StatusUnauthorized, "unsigned", results...)
+	ctx.outcome("unsigned", stdhttp.StatusUnauthorized, resultUnsigned, results)
 }
 
 func (ctx *Context) Denied(results ...Res) {
-	ctx.outcome("denied", stdhttp.StatusForbidden, "denied", results...)
+	ctx.outcome("denied", stdhttp.StatusForbidden, resultDenied, results)
 }
 
-func (ctx *Context) outcome(kind string, httpCode int, status string, results ...Res) {
-	result := defaultOutcomeResult(status)
+func (ctx *Context) outcome(kind string, httpCode int, result Res, results []Res) {
 	if len(results) > 0 && results[0] != nil {
 		result = results[0]
 	}
@@ -415,25 +400,6 @@ func (ctx *Context) outcome(kind string, httpCode int, status string, results ..
 	ctx.Body = ctx.String(result.Status(), result.Args()...)
 	ctx.handling = kind
 	ctx.Abort()
-}
-
-func defaultOutcomeResult(status string) Res {
-	switch status {
-	case "notfound":
-		return resultNotFound
-	case "error":
-		return resultError
-	case "failed":
-		return resultFailed
-	case "unsigned":
-		return resultUnsigned
-	case "unauthed":
-		return resultUnauthed
-	case "denied":
-		return resultDenied
-	default:
-		return dubi.ResultOf(1, status)
-	}
 }
 
 // NewContext creates a Context for an existing HTTP request using the process
@@ -450,56 +416,42 @@ func initContext(ctx *Context, writer stdhttp.ResponseWriter, request *stdhttp.R
 	if ctx == nil {
 		ctx = &Context{}
 	}
-	language := ""
-	ajax := request.Header.Get("X-Requested-With") != "" || request.Header.Get("Ajax") != ""
-	language = host.DetectLanguage(request.Header.Get("Accept-Language"))
+	if ctx.Params == nil {
+		// A new Context; a pooled one was reset when it was released.
+		ctx.reset()
+	}
 	meta := (&ctx.base).Reset(request.Context())
-	meta.Language(language)
+	meta.Language(host.DetectLanguage(request.Header.Get("Accept-Language")))
 	output := responseWriterPool.Get().(*responseWriter)
 	output.ResponseWriter = writer
 	output.code = 0
 	output.Header()["X-Request-ID"] = []string{meta.Id()}
 	ctx.Context = meta
-	ctx.HTTP.Request = request
-	ctx.HTTP.Response = output
+	ctx.HTTP = HTTP{Request: request, Response: output}
 	ctx.StartedAt = time.Now()
 	ctx.output = output
 	ctx.Method = request.Method
 	ctx.Host = request.Host
-	ctx.Site = ""
-	ctx.secure = false
-	ctx.Ajax = ajax
+	ctx.Ajax = request.Header.Get("X-Requested-With") != "" || request.Header.Get("Ajax") != ""
 	ctx.Path = request.URL.Path
 	ctx.Uri = request.RequestURI
 	ctx.RemoteIP = requestPeerIP(request.RemoteAddr)
-	ctx.Params = resetMap(ctx.Params)
-	ctx.Query = resetMap(ctx.Query)
-	ctx.Form = resetMap(ctx.Form)
-	ctx.Input = resetMap(ctx.Input)
-	ctx.Args = resetMap(ctx.Args)
-	if ctx.Files == nil {
-		ctx.Files = make(map[string][]*multipart.FileHeader)
-	} else {
-		clear(ctx.Files)
-	}
-	ctx.Data = resetMap(ctx.Data)
-	ctx.Settings = resetMap(ctx.Settings)
-	ctx.Config = Router{}
-	ctx.Locals = resetMap(ctx.Locals)
-	ctx.nexts = nil
-	ctx.index = 0
-	ctx.handling = ""
-	ctx.responseRan = false
-	ctx.wrote = false
-	ctx.responseVars = nil
-	ctx.responsePlan = nil
-	ctx.routeHandler = nil
-	ctx.routePattern = ""
-	ctx.streams = nil
-	ctx.routes = nil
-	ctx.Body = nil
-	ctx.Code = 0
 	return ctx
+}
+
+// reset clears everything a request left in ctx, keeping its maps for reuse.
+func (ctx *Context) reset() {
+	files := ctx.Files
+	if files == nil {
+		files = make(map[string][]*multipart.FileHeader)
+	} else {
+		clear(files)
+	}
+	*ctx = Context{
+		Params: resetMap(ctx.Params), Query: resetMap(ctx.Query), Form: resetMap(ctx.Form),
+		Input: resetMap(ctx.Input), Args: resetMap(ctx.Args), Files: files,
+		Data: resetMap(ctx.Data), Settings: resetMap(ctx.Settings), Locals: resetMap(ctx.Locals),
+	}
 }
 
 func resetMap(value Map) Map {
@@ -523,46 +475,16 @@ func releaseContext(ctx *Context) {
 		return
 	}
 	ctx.closeStreams()
-	if ctx.output != nil {
-		output := ctx.output
+	if output := ctx.output; output != nil {
 		output.ResponseWriter = nil
 		output.code = 0
 		responseWriterPool.Put(output)
 	}
-	// Drop the request's references; Reset starts the next one.
-	ctx.base = dubi.Context{}
-	ctx.Context = nil
-	ctx.HTTP.Request = nil
-	ctx.HTTP.Response = nil
-	ctx.StartedAt = time.Time{}
-	ctx.output = nil
-	ctx.Config = Router{}
-	ctx.Body = nil
-	ctx.Data = resetMap(ctx.Data)
-	ctx.Settings = resetMap(ctx.Settings)
-	ctx.Locals = resetMap(ctx.Locals)
-	ctx.Input = resetMap(ctx.Input)
-	ctx.Args = resetMap(ctx.Args)
-	ctx.Params = resetMap(ctx.Params)
-	ctx.Query = resetMap(ctx.Query)
-	ctx.Form = resetMap(ctx.Form)
-	clear(ctx.Files)
-	ctx.responseVars = nil
-	ctx.responsePlan = nil
-	ctx.routeHandler = nil
-	ctx.routePattern = ""
-	ctx.routes = nil
-	ctx.nexts = nil
+	ctx.reset()
 	contextPool.Put(ctx)
 }
 
 var uriParameterPattern = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(?:\.\.\.)?\}`)
-
-func pathParams(request *stdhttp.Request, uri string) Map {
-	params := Map{}
-	pathParamsInto(params, request, compilePathParameters(uri))
-	return params
-}
 
 type pathParameter struct {
 	name    string
@@ -653,12 +575,6 @@ func unescapePathValue(value string) string {
 		return value
 	}
 	return unescaped
-}
-
-func queryValues(request *stdhttp.Request) Map {
-	values := Map{}
-	queryValuesInto(values, request)
-	return values
 }
 
 func queryValuesInto(values Map, request *stdhttp.Request) {

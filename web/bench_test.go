@@ -48,7 +48,7 @@ func BenchmarkQueryValuesNested(b *testing.B) {
 	request := &http.Request{URL: &url.URL{RawQuery: query.Encode()}}
 	b.ReportAllocs()
 	for index := 0; index < b.N; index++ {
-		_ = queryValues(request)
+		queryValuesInto(Map{}, request)
 	}
 }
 
@@ -74,7 +74,7 @@ func BenchmarkRequestFormValuesJSON(b *testing.B) {
 	for index := 0; index < b.N; index++ {
 		request, _ := http.NewRequest(http.MethodPost, "/", bytes.NewReader(payload))
 		request.Header.Set("Content-Type", "application/json")
-		_, _, _ = requestFormValues(request)
+		_, _, _ = requestFormValues(request, nil)
 	}
 }
 
@@ -84,7 +84,7 @@ func BenchmarkRequestFormValuesForm(b *testing.B) {
 	for index := 0; index < b.N; index++ {
 		request, _ := http.NewRequest(http.MethodPost, "/", bytes.NewReader(payload))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		_, _, _ = requestFormValues(request)
+		_, _, _ = requestFormValues(request, nil)
 	}
 }
 

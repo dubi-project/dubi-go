@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -40,14 +41,8 @@ type Module struct {
 }
 
 var (
-	module = &Module{
-		config:   Config{Options: defaultOptions()},
-		sites:    make(map[string]Site),
-		routers:  make(map[string]Router),
-		filters:  make(map[string]Filter),
-		handlers: make(map[string]Handler),
-	}
-	host dubi.Host
+	module = &Module{config: Config{Options: defaultOptions()}}
+	host   dubi.Host
 )
 
 func init() { host = dubi.Mount(module) }
@@ -76,13 +71,8 @@ func (i *Module) Reset() {
 	if i.server != nil {
 		_ = i.server.close(context.Background())
 	}
-	i.enabled = false
-	i.config = Config{Options: defaultOptions()}
-	i.sites = make(map[string]Site)
-	i.routers = make(map[string]Router)
-	i.filters = make(map[string]Filter)
-	i.handlers = make(map[string]Handler)
-	i.server = nil
+	i.enabled, i.config, i.server = false, Config{Options: defaultOptions()}, nil
+	i.sites, i.routers, i.filters, i.handlers = nil, nil, nil, nil
 }
 
 // Config loads the HTTP section before registrations are delivered.
@@ -112,127 +102,35 @@ func (i *Module) Register(name string, value any) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.initMaps()
-	switch item := value.(type) {
+	switch item := deref(value).(type) {
 	case Site:
-		i.registerSite(name, item)
-	case *Site:
-		if item != nil {
-			i.registerSite(name, *item)
+		name = strings.TrimSpace(name)
+		if item.Name == "" {
+			item.Name = name
 		}
+		i.sites[name] = item
 	case Router:
 		i.routers[name] = item
-		i.enabled = true
-	case *Router:
-		if item != nil {
-			i.routers[name] = *item
-			i.enabled = true
-		}
-	case Filter:
-		i.filters[name] = item
-		i.enabled = true
-	case *Filter:
-		if item != nil {
-			i.filters[name] = *item
-			i.enabled = true
-		}
-	case ServeFilter:
-		i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Serve: item.Action}
-		i.enabled = true
-	case *ServeFilter:
-		if item != nil {
-			i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Serve: item.Action}
-			i.enabled = true
-		}
-	case RequestFilter:
-		i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Request: item.Action}
-		i.enabled = true
-	case *RequestFilter:
-		if item != nil {
-			i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Request: item.Action}
-			i.enabled = true
-		}
-	case ExecuteFilter:
-		i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Execute: item.Action}
-		i.enabled = true
-	case *ExecuteFilter:
-		if item != nil {
-			i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Execute: item.Action}
-			i.enabled = true
-		}
-	case ResponseFilter:
-		i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Response: item.Action}
-		i.enabled = true
-	case *ResponseFilter:
-		if item != nil {
-			i.filters[name] = Filter{Name: item.Name, Desc: item.Desc, Response: item.Action}
-			i.enabled = true
-		}
-	case Handler:
-		i.handlers[name] = item
-		i.enabled = true
-	case *Handler:
-		if item != nil {
-			i.handlers[name] = *item
-			i.enabled = true
-		}
-	case NotFoundHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, NotFound: item.Action}
-		i.enabled = true
-	case *NotFoundHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, NotFound: item.Action}
-			i.enabled = true
-		}
-	case ErrorHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Error: item.Action}
-		i.enabled = true
-	case *ErrorHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Error: item.Action}
-			i.enabled = true
-		}
-	case FailedHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Failed: item.Action}
-		i.enabled = true
-	case *FailedHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Failed: item.Action}
-			i.enabled = true
-		}
-	case UnsignedHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Unsigned: item.Action}
-		i.enabled = true
-	case *UnsignedHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Unsigned: item.Action}
-			i.enabled = true
-		}
-	case UnauthedHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Unauthed: item.Action}
-		i.enabled = true
-	case *UnauthedHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Unauthed: item.Action}
-			i.enabled = true
-		}
-	case DeniedHandler:
-		i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Denied: item.Action}
-		i.enabled = true
-	case *DeniedHandler:
-		if item != nil {
-			i.handlers[name] = Handler{Name: item.Name, Desc: item.Desc, Denied: item.Action}
-			i.enabled = true
-		}
+	case filterValue:
+		i.filters[name] = item.filter()
+	case handlerValue:
+		i.handlers[name] = item.handler()
+	default:
+		return
 	}
+	i.enabled = true
 }
 
-func (i *Module) registerSite(name string, site Site) {
-	name = strings.TrimSpace(name)
-	if site.Name == "" {
-		site.Name = name
+// deref turns a pointer registration into its value; a nil pointer is
+// ignored.
+func deref(value any) any {
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		return v.Elem().Interface()
 	}
-	i.sites[name] = site
-	i.enabled = true
+	return value
 }
 
 func (i *Module) Setup(hostContext *dubi.Context) error {
@@ -514,7 +412,7 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 						for key, value := range ctx.Query {
 							values[key] = value
 						}
-						form, files, err := requestFormValuesInto(request, ctx.Form)
+						form, files, err := requestFormValues(request, ctx.Form)
 						if err != nil {
 							ctx.Failed(dubi.ErrorResult(err))
 							var tooLarge *stdhttp.MaxBytesError
@@ -671,23 +569,10 @@ func (s *serverState) compilePipelines(registeredRoutes map[string][]*routeHandl
 			p.handlers = append(p.handlers, s.handlers[site]...)
 		}
 		for _, item := range p.handlers {
-			if item.NotFound != nil {
-				p.outcomes["notfound"] = append(p.outcomes["notfound"], item.NotFound)
-			}
-			if item.Error != nil {
-				p.outcomes["error"] = append(p.outcomes["error"], item.Error)
-			}
-			if item.Failed != nil {
-				p.outcomes["failed"] = append(p.outcomes["failed"], item.Failed)
-			}
-			if item.Unsigned != nil {
-				p.outcomes["unsigned"] = append(p.outcomes["unsigned"], item.Unsigned)
-			}
-			if item.Unauthed != nil {
-				p.outcomes["unauthed"] = append(p.outcomes["unauthed"], item.Unauthed)
-			}
-			if item.Denied != nil {
-				p.outcomes["denied"] = append(p.outcomes["denied"], item.Denied)
+			for _, kind := range outcomeKinds {
+				if action := item.outcome(kind); action != nil {
+					p.outcomes[kind] = append(p.outcomes[kind], action)
+				}
 			}
 		}
 		var executeFilters []func(*Context)
@@ -797,11 +682,9 @@ func (p *sitePipeline) staticCacheControl(ctx *Context) {
 	}
 }
 
-func requestFormValues(request *stdhttp.Request) (Map, map[string][]*multipart.FileHeader, error) {
-	return requestFormValuesInto(request, Map{})
-}
-
-func requestFormValuesInto(request *stdhttp.Request, result Map) (Map, map[string][]*multipart.FileHeader, error) {
+// requestFormValues decodes a JSON object, urlencoded or multipart body into
+// result, which is cleared first and may be nil.
+func requestFormValues(request *stdhttp.Request, result Map) (Map, map[string][]*multipart.FileHeader, error) {
 	result = resetMap(result)
 	if request.Body == nil || request.Body == stdhttp.NoBody || request.ContentLength == 0 || request.Method == stdhttp.MethodGet || request.Method == stdhttp.MethodHead {
 		return result, nil, nil
@@ -1023,25 +906,23 @@ func (s *serverState) recoverPanic(writer stdhttp.ResponseWriter, ctx *Context, 
 	}
 	ctx.Error()
 	p := s.pipelines[ctx.Site]
-	if p != nil {
-		func() {
-			defer func() { _ = recover() }()
-			p.handleOutcome(ctx)
-		}()
-		if !ctx.responseRan {
-			ctx.responseRan = true
-			func() {
-				defer func() { _ = recover() }()
-				runChain(ctx, p.response)
-			}()
-		}
-		if ctx.output == nil || ctx.output.code == 0 {
-			func() {
-				defer func() { _ = recover() }()
-				p.finish(ctx)
-			}()
-		}
+	if p == nil {
+		return
 	}
+	// Each step runs on its own: a second panic must not skip the rest.
+	ignorePanic(func() { p.handleOutcome(ctx) })
+	if !ctx.responseRan {
+		ctx.responseRan = true
+		ignorePanic(func() { runChain(ctx, p.response) })
+	}
+	if ctx.output == nil || ctx.output.code == 0 {
+		ignorePanic(func() { p.finish(ctx) })
+	}
+}
+
+func ignorePanic(step func()) {
+	defer func() { _ = recover() }()
+	step()
 }
 
 func (s *serverState) applyCORS(writer stdhttp.ResponseWriter, request *stdhttp.Request, site string) bool {
@@ -1132,21 +1013,8 @@ func runRouterOutcome(ctx *Context, router Router) {
 	if ctx.handling == "" {
 		return
 	}
-	var handler func(*Context)
-	switch ctx.handling {
-	case "notfound":
-		handler = router.NotFound
-	case "error":
-		handler = router.Error
-	case "failed":
-		handler = router.Failed
-	case "unsigned":
-		handler = router.Unsigned
-	case "unauthed":
-		handler = router.Unauthed
-	case "denied":
-		handler = router.Denied
-	}
+	handler := Handler{NotFound: router.NotFound, Error: router.Error, Failed: router.Failed,
+		Unsigned: router.Unsigned, Unauthed: router.Unauthed, Denied: router.Denied}.outcome(ctx.handling)
 	if handler == nil {
 		return
 	}

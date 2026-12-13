@@ -227,7 +227,12 @@ type Filter struct {
 	Response func(*Context) `json:"-"`
 }
 
-func (Filter) Scope() string { return "web:filter" }
+func (Filter) Scope() string    { return "web:filter" }
+func (f Filter) filter() Filter { return f }
+
+// filterValue and handlerValue are the registrable Filter and Handler forms.
+type filterValue interface{ filter() Filter }
+type handlerValue interface{ handler() Handler }
 
 // ServeFilter runs at the outermost request stage, before route lookup.
 // Action may call Context.Next to continue the request pipeline.
@@ -237,7 +242,8 @@ type ServeFilter struct {
 	Action func(*Context) `json:"-"`
 }
 
-func (ServeFilter) Scope() string { return "web:filter" }
+func (ServeFilter) Scope() string    { return "web:filter" }
+func (f ServeFilter) filter() Filter { return Filter{Name: f.Name, Desc: f.Desc, Serve: f.Action} }
 
 // RequestFilter runs after route matching and before parsing request values,
 // route authorization, argument mapping, and Loading. Route metadata is ready.
@@ -248,7 +254,8 @@ type RequestFilter struct {
 	Action func(*Context) `json:"-"`
 }
 
-func (RequestFilter) Scope() string { return "web:filter" }
+func (RequestFilter) Scope() string    { return "web:filter" }
+func (f RequestFilter) filter() Filter { return Filter{Name: f.Name, Desc: f.Desc, Request: f.Action} }
 
 // ExecuteFilter runs after route matching, authentication, argument mapping,
 // and Loading, around the route's Actions. Route metadata and Locals are ready.
@@ -259,7 +266,8 @@ type ExecuteFilter struct {
 	Action func(*Context) `json:"-"`
 }
 
-func (ExecuteFilter) Scope() string { return "web:filter" }
+func (ExecuteFilter) Scope() string    { return "web:filter" }
+func (f ExecuteFilter) filter() Filter { return Filter{Name: f.Name, Desc: f.Desc, Execute: f.Action} }
 
 // ResponseFilter runs after route execution and outcome handling. Action may
 // call Context.Next to continue the response pipeline.
@@ -270,6 +278,9 @@ type ResponseFilter struct {
 }
 
 func (ResponseFilter) Scope() string { return "web:filter" }
+func (f ResponseFilter) filter() Filter {
+	return Filter{Name: f.Name, Desc: f.Desc, Response: f.Action}
+}
 
 // Handler handles common HTTP outcomes such as not found and errors.
 type Handler struct {
@@ -283,7 +294,31 @@ type Handler struct {
 	Denied   func(*Context) `json:"-"`
 }
 
-func (Handler) Scope() string { return "web:handler" }
+func (Handler) Scope() string      { return "web:handler" }
+func (h Handler) handler() Handler { return h }
+
+// outcomeKinds are the Context.handling values, in the order Handler lists
+// them.
+var outcomeKinds = []string{"notfound", "error", "failed", "unsigned", "unauthed", "denied"}
+
+// outcome returns the action for one outcome kind, or nil.
+func (h Handler) outcome(kind string) func(*Context) {
+	switch kind {
+	case "notfound":
+		return h.NotFound
+	case "error":
+		return h.Error
+	case "failed":
+		return h.Failed
+	case "unsigned":
+		return h.Unsigned
+	case "unauthed":
+		return h.Unauthed
+	case "denied":
+		return h.Denied
+	}
+	return nil
+}
 
 // NotFoundHandler handles a route that could not be found.
 type NotFoundHandler struct {
@@ -293,6 +328,9 @@ type NotFoundHandler struct {
 }
 
 func (NotFoundHandler) Scope() string { return "web:handler" }
+func (h NotFoundHandler) handler() Handler {
+	return Handler{Name: h.Name, Desc: h.Desc, NotFound: h.Action}
+}
 
 // ErrorHandler handles an internal request error.
 type ErrorHandler struct {
@@ -301,7 +339,8 @@ type ErrorHandler struct {
 	Action func(*Context) `json:"-"`
 }
 
-func (ErrorHandler) Scope() string { return "web:handler" }
+func (ErrorHandler) Scope() string      { return "web:handler" }
+func (h ErrorHandler) handler() Handler { return Handler{Name: h.Name, Desc: h.Desc, Error: h.Action} }
 
 // FailedHandler handles a request that failed validation or processing.
 type FailedHandler struct {
@@ -311,6 +350,9 @@ type FailedHandler struct {
 }
 
 func (FailedHandler) Scope() string { return "web:handler" }
+func (h FailedHandler) handler() Handler {
+	return Handler{Name: h.Name, Desc: h.Desc, Failed: h.Action}
+}
 
 // UnsignedHandler handles a request that requires a valid signature.
 type UnsignedHandler struct {
@@ -320,6 +362,9 @@ type UnsignedHandler struct {
 }
 
 func (UnsignedHandler) Scope() string { return "web:handler" }
+func (h UnsignedHandler) handler() Handler {
+	return Handler{Name: h.Name, Desc: h.Desc, Unsigned: h.Action}
+}
 
 // UnauthedHandler handles a request that requires authentication.
 type UnauthedHandler struct {
@@ -329,6 +374,9 @@ type UnauthedHandler struct {
 }
 
 func (UnauthedHandler) Scope() string { return "web:handler" }
+func (h UnauthedHandler) handler() Handler {
+	return Handler{Name: h.Name, Desc: h.Desc, Unauthed: h.Action}
+}
 
 // DeniedHandler handles an authenticated request that lacks permission.
 type DeniedHandler struct {
@@ -338,3 +386,6 @@ type DeniedHandler struct {
 }
 
 func (DeniedHandler) Scope() string { return "web:handler" }
+func (h DeniedHandler) handler() Handler {
+	return Handler{Name: h.Name, Desc: h.Desc, Denied: h.Action}
+}

@@ -48,7 +48,7 @@ func TestPipelineDispatchPreservesRouteRequestValues(t *testing.T) {
 func TestURLFormParsingPreservesNestedValues(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "http://example.test/", strings.NewReader("user.name=Ada&tags%5B%5D=go&tags%5B%5D=dubi"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	values, files, err := requestFormValues(request)
+	values, files, err := requestFormValues(request, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
