@@ -72,15 +72,13 @@ func (d *triggerDispatcher) shutdown() {
 	d.active.Wait()
 }
 
+// drain joins the running callbacks like shutdown, then accepts again if it
+// did before.
 func (d *triggerDispatcher) drain() {
 	d.mu.Lock()
 	wasAccepting := d.accepting
-	d.accepting = false
-	if d.cancel != nil {
-		d.cancel()
-	}
 	d.mu.Unlock()
-	d.active.Wait()
+	d.shutdown()
 	d.mu.Lock()
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.accepting = wasAccepting

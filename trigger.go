@@ -31,12 +31,8 @@ type Trigger struct {
 func (Trigger) Scope() string { return "core:trigger" }
 
 func isTrigger(value any) bool {
-	switch value.(type) {
-	case Trigger, *Trigger:
-		return true
-	default:
-		return false
-	}
+	_, ok := deref(value).(Trigger)
+	return ok
 }
 
 func (c *coreModule) registerTrigger(name string, definition Trigger) {

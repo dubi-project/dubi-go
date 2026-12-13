@@ -166,7 +166,7 @@ func (b *busController) acquire(meta *Context) (busBackend, *Context, func(), er
 
 // Request always uses the selected BUS, even if a local Method has this name.
 func Request(name string, values ...Map) (Map, Res) {
-	return requestBus(nil, name, busValue(values))
+	return requestBus(nil, name, firstMap(values))
 }
 
 func requestBus(meta *Context, name string, value Map) (Map, Res) {
@@ -179,53 +179,38 @@ func requestBus(meta *Context, name string, value Map) (Map, Res) {
 }
 
 func (m *Context) Request(name string, values ...Map) Map {
-	data, result := requestBus(m, name, busValue(values))
+	data, result := requestBus(m, name, firstMap(values))
 	m.result = result
 	return data
 }
 
 func Broadcast(name string, values ...Map) error {
-	return sendBus(nil, "broadcast", name, busValue(values))
+	return sendBus(nil, busBackend.Broadcast, name, values)
 }
 func Dispatch(name string, values ...Map) error {
-	return sendBus(nil, "dispatch", name, busValue(values))
+	return sendBus(nil, busBackend.Dispatch, name, values)
 }
 func Enqueue(name string, values ...Map) error {
-	return sendBus(nil, "enqueue", name, busValue(values))
+	return sendBus(nil, busBackend.Enqueue, name, values)
 }
 
 func (m *Context) Broadcast(name string, values ...Map) error {
-	return sendBus(m, "broadcast", name, busValue(values))
+	return sendBus(m, busBackend.Broadcast, name, values)
 }
 func (m *Context) Dispatch(name string, values ...Map) error {
-	return sendBus(m, "dispatch", name, busValue(values))
+	return sendBus(m, busBackend.Dispatch, name, values)
 }
 func (m *Context) Enqueue(name string, values ...Map) error {
-	return sendBus(m, "enqueue", name, busValue(values))
+	return sendBus(m, busBackend.Enqueue, name, values)
 }
 
-func sendBus(meta *Context, mode, name string, value Map) error {
+func sendBus(meta *Context, send func(busBackend, *Context, string, Map) error, name string, values []Map) error {
 	backend, snapshot, done, err := bus.acquire(meta)
 	if err != nil {
 		return err
 	}
 	defer done()
-	value = config.Clone(value)
-	switch mode {
-	case "broadcast":
-		return backend.Broadcast(snapshot, name, value)
-	case "dispatch":
-		return backend.Dispatch(snapshot, name, value)
-	default:
-		return backend.Enqueue(snapshot, name, value)
-	}
-}
-
-func busValue(values []Map) Map {
-	if len(values) > 0 {
-		return values[0]
-	}
-	return nil
+	return send(backend, snapshot, name, config.Clone(firstMap(values)))
 }
 
 // Attempt is 1-based for Enqueue and Notify tasks, and zero for other calls.

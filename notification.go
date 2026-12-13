@@ -75,10 +75,10 @@ func Notifications() map[string]Notification {
 // BUS owns group delivery. A receiving subscription executes its bound service
 // using the same task and explicit-retry rules as Enqueue. Notification transport
 // need not be persistent. The returned error is not a listener business result.
-func Notify(name string, values ...Map) error { return notifyBus(nil, name, busValue(values)) }
+func Notify(name string, values ...Map) error { return notifyBus(nil, name, firstMap(values)) }
 
 func (m *Context) Notify(name string, values ...Map) error {
-	return notifyBus(m, name, busValue(values))
+	return notifyBus(m, name, firstMap(values))
 }
 
 func notifyBus(meta *Context, name string, value Map) error {
