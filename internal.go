@@ -54,19 +54,11 @@ var basics = &basicModule{basic.New()}
 func init() { Mount(basics) }
 
 func (b *basicModule) Register(name string, value any) {
-	switch item := value.(type) {
+	switch item := deref(value).(type) {
 	case Type:
 		b.RegisterType(name, item)
-	case *Type:
-		if item != nil {
-			b.RegisterType(name, *item)
-		}
 	case Language:
 		b.RegisterLanguage(name, item)
-	case *Language:
-		if item != nil {
-			b.RegisterLanguage(name, *item)
-		}
 	case Mime:
 		b.RegisterMime(name, item)
 	case Regular:
@@ -208,13 +200,8 @@ var codecs = &codecModule{codec.New()}
 func init() { Mount(codecs) }
 
 func (c *codecModule) Register(name string, value any) {
-	switch item := value.(type) {
-	case Codec:
+	if item, ok := deref(value).(Codec); ok {
 		c.Registry.Register(name, item)
-	case *Codec:
-		if item != nil {
-			c.Registry.Register(name, *item)
-		}
 	}
 }
 

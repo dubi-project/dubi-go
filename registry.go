@@ -2,6 +2,7 @@ package dubi
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -243,4 +244,16 @@ func (r *Registry) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("Registry(%d entries)", len(r.Entries()))
+}
+
+// deref turns a pointer registration (*T) into its value (T); a nil pointer
+// becomes nil. Built-in modules accept both forms.
+func deref(value any) any {
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		return v.Elem().Interface()
+	}
+	return value
 }

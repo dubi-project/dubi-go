@@ -55,15 +55,20 @@ type process struct {
 }
 
 func newProcess() *process {
-	identity := defaultIdentity()
-	rt := &process{
-		config:     Map{},
-		identity:   identity,
-		bootstrap:  defaultBootstrap(),
-		nodeSet:    identity.Node != "",
-		profileSet: identity.Profile != "",
-	}
+	rt := &process{}
+	rt.init()
 	return rt
+}
+
+// init sets the state of a new process from flags and the environment. The
+// caller holds rt.mu or owns rt.
+func (rt *process) init() {
+	rt.identity = defaultIdentity()
+	rt.nodeSet, rt.profileSet = rt.identity.Node != "", rt.identity.Profile != ""
+	rt.bootstrap = defaultBootstrap()
+	rt.config, rt.configLoaded = Map{}, false
+	rt.allEntries, rt.entries = nil, nil
+	rt.state, rt.transition, rt.startupAt = stateNew, "", time.Time{}
 }
 
 // resetProcess resets the process singleton for Reset and embedded test hosts.
@@ -98,19 +103,8 @@ func resetProcess(rt *process) {
 	notifications.Lock()
 	notifications.items = nil
 	notifications.Unlock()
-	fresh := newProcess()
 	rt.mu.Lock()
-	rt.identity = fresh.identity
-	rt.nodeSet = fresh.nodeSet
-	rt.profileSet = fresh.profileSet
-	rt.allEntries = fresh.allEntries
-	rt.entries = fresh.entries
-	rt.config = fresh.config
-	rt.configLoaded = fresh.configLoaded
-	rt.bootstrap = fresh.bootstrap
-	rt.state = fresh.state
-	rt.transition = fresh.transition
-	rt.startupAt = fresh.startupAt
+	rt.init()
 	rt.mu.Unlock()
 	rt.resetConnection()
 }
@@ -201,7 +195,7 @@ func (rt *process) rollbackStartup(runErr error) error {
 	runtimeManager.remove(rt)
 	globalRegistry.unfreeze()
 	unfreezeModules()
-	rt.resetLifecycle(stateNew)
+	rt.finishLifecycle(stateNew)
 	if cleanupErr != nil {
 		return fmt.Errorf("%w (cleanup failed: %v)", runErr, cleanupErr)
 	}
@@ -328,10 +322,6 @@ func (rt *process) finishLifecycle(state lifecycle) {
 	rt.mu.Unlock()
 }
 
-func (rt *process) resetLifecycle(state lifecycle) {
-	rt.finishLifecycle(state)
-}
-
 func (rt *process) Setup(ctx context.Context) error {
 	if err := rt.beginLifecycle("setup", stateNew); err != nil {
 		return err
@@ -343,7 +333,7 @@ func (rt *process) Setup(ctx context.Context) error {
 			triggers.shutdown()
 			globalRegistry.unfreeze()
 			unfreezeModules()
-			rt.resetLifecycle(stateNew)
+			rt.finishLifecycle(stateNew)
 		}
 	}()
 	rt.mu.Lock()
@@ -371,7 +361,7 @@ func (rt *process) Setup(ctx context.Context) error {
 	globalRegistry.Freeze()
 	freezeModules()
 	for _, entry := range registered {
-		if profile, ok := asProfile(entry.Value); ok {
+		if profile, ok := deref(entry.Value).(Profile); ok {
 			profiles[entry.Name] = profile
 			continue
 		}
@@ -420,12 +410,8 @@ func (rt *process) Setup(ctx context.Context) error {
 	if err := bus.prepare(rt); err != nil {
 		return err
 	}
-	for _, module := range modules {
-		moduleContext := rt.lifecycleContext(ctx)
-		moduleContext.Name = moduleName(module)
-		if err := module.Setup(moduleContext); err != nil {
-			return fmt.Errorf("dubi: setup %q: %w", moduleContext.Name, err)
-		}
+	if err := forward(ctx, modules, "setup", Module.Setup, nil); err != nil {
+		return err
 	}
 	setupOK = true
 	rt.finishLifecycle(stateSetup)
@@ -449,38 +435,14 @@ func (rt *process) Config() Map {
 
 func Config() Map { return proc().Config() }
 
-func asProfile(value any) (Profile, bool) {
-	switch profile := value.(type) {
-	case Profile:
-		return profile, true
-	case *Profile:
-		if profile != nil {
-			return *profile, true
-		}
-	}
-	return Profile{}, false
-}
-
 func (rt *process) Open(ctx context.Context) error {
 	if err := rt.beginLifecycle("open", stateSetup); err != nil {
 		return err
 	}
-	modules := globalModules()
-	opened := 0
-	for _, module := range modules {
-		moduleContext := rt.lifecycleContext(ctx)
-		moduleContext.Name = moduleName(module)
-		if err := module.Open(moduleContext); err != nil {
-			triggers.drain()
-			for j := opened - 1; j >= 0; j-- {
-				closeContext := rt.lifecycleContext(ctx)
-				closeContext.Name = moduleName(modules[j])
-				_ = modules[j].Close(closeContext)
-			}
-			rt.finishLifecycle(stateSetup)
-			return fmt.Errorf("dubi: open %q: %w", moduleContext.Name, err)
-		}
-		opened++
+	if err := forward(ctx, globalModules(), "open", Module.Open, Module.Close); err != nil {
+		triggers.drain()
+		rt.finishLifecycle(stateSetup)
+		return err
 	}
 	rt.finishLifecycle(stateOpen)
 	return nil
@@ -489,29 +451,14 @@ func (rt *process) Open(ctx context.Context) error {
 // Start starts all mounted process modules and returns immediately. The caller
 // owns process-level waiting and can stop the process with End.
 func (rt *process) Start(ctx context.Context) error {
-	return rt.start(ctx)
-}
-
-func (rt *process) start(ctx context.Context) error {
 	if err := rt.beginLifecycle("start", stateOpen); err != nil {
 		return err
 	}
 	modules := globalModules()
-	started := 0
-	for _, module := range modules {
-		moduleContext := rt.lifecycleContext(ctx)
-		moduleContext.Name = moduleName(module)
-		if err := module.Start(moduleContext); err != nil {
-			triggers.drain()
-			for j := started - 1; j >= 0; j-- {
-				stopContext := rt.lifecycleContext(ctx)
-				stopContext.Name = moduleName(modules[j])
-				_ = modules[j].Stop(stopContext)
-			}
-			rt.finishLifecycle(stateOpen)
-			return fmt.Errorf("dubi: start %q: %w", moduleContext.Name, err)
-		}
-		started++
+	if err := forward(ctx, modules, "start", Module.Start, Module.Stop); err != nil {
+		triggers.drain()
+		rt.finishLifecycle(stateOpen)
+		return err
 	}
 	bus.start()
 	// Register the running process before releasing the lifecycle transition.
@@ -533,15 +480,7 @@ func (rt *process) Stop(ctx context.Context) error {
 	SyncToggle(STOP)
 	triggers.drain()
 	bus.stop()
-	modules := globalModules()
-	var first error
-	for i := len(modules) - 1; i >= 0; i-- {
-		moduleContext := rt.lifecycleContext(ctx)
-		moduleContext.Name = moduleName(modules[i])
-		if err := modules[i].Stop(moduleContext); err != nil && first == nil {
-			first = fmt.Errorf("dubi: stop %q: %w", moduleContext.Name, err)
-		}
-	}
+	first := backward(ctx, globalModules(), "stop", Module.Stop)
 	triggers.drain()
 	rt.finishLifecycle(stateStopped)
 	runtimeManager.remove(rt)
@@ -554,15 +493,7 @@ func (rt *process) Close(ctx context.Context) error {
 	}
 	triggers.shutdown()
 	bus.stop()
-	modules := globalModules()
-	var first error
-	for i := len(modules) - 1; i >= 0; i-- {
-		moduleContext := rt.lifecycleContext(ctx)
-		moduleContext.Name = moduleName(modules[i])
-		if err := modules[i].Close(moduleContext); err != nil && first == nil {
-			first = fmt.Errorf("dubi: close %q: %w", moduleContext.Name, err)
-		}
-	}
+	first := backward(ctx, globalModules(), "close", Module.Close)
 	rt.finishLifecycle(stateClosed)
 	return first
 }
@@ -571,14 +502,40 @@ func normalizeScope(scope string) string {
 	return strings.Trim(strings.ToLower(scope), ". ")
 }
 
-// lifecycleContext gives one module lifecycle callback a process Context.
-// Modules can use ctx.Marshal, ctx.Mapping, ctx.String and ctx.Invoke without
-// reaching into Runtime directly.
-func (rt *process) lifecycleContext(ctx context.Context) *Context {
-	if ctx == nil {
-		ctx = context.Background()
+type moduleStep func(Module, *Context) error
+
+// forward runs step on modules in order. When one fails, undo (if any) runs
+// on the modules already done, newest first, and the failure is returned.
+func forward(ctx context.Context, modules []Module, verb string, step, undo moduleStep) error {
+	for i, module := range modules {
+		if err := step(module, moduleContext(ctx, module)); err != nil {
+			for j := i - 1; undo != nil && j >= 0; j-- {
+				_ = undo(modules[j], moduleContext(ctx, modules[j]))
+			}
+			return fmt.Errorf("dubi: %s %q: %w", verb, moduleName(module), err)
+		}
 	}
-	return NewContext(ctx)
+	return nil
+}
+
+// backward runs step on every module, newest first, and returns the first
+// failure.
+func backward(ctx context.Context, modules []Module, verb string, step moduleStep) error {
+	var first error
+	for i := len(modules) - 1; i >= 0; i-- {
+		if err := step(modules[i], moduleContext(ctx, modules[i])); err != nil && first == nil {
+			first = fmt.Errorf("dubi: %s %q: %w", verb, moduleName(modules[i]), err)
+		}
+	}
+	return first
+}
+
+// moduleContext gives one module lifecycle callback a process Context, so
+// modules can use ctx.Marshal, ctx.Mapping, ctx.String and ctx.Invoke.
+func moduleContext(ctx context.Context, module Module) *Context {
+	c := NewContext(ctx)
+	c.Name = moduleName(module)
+	return c
 }
 
 func moduleName(module Module) string {

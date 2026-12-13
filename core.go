@@ -67,31 +67,15 @@ func init() {
 }
 
 func (c *coreModule) Register(name string, value any) {
-	switch item := value.(type) {
+	switch item := deref(value).(type) {
 	case Method:
 		c.methods[name] = item
-	case *Method:
-		if item != nil {
-			c.methods[name] = *item
-		}
 	case Service:
 		c.registerService(name, item)
-	case *Service:
-		if item != nil {
-			c.registerService(name, *item)
-		}
 	case Library:
 		c.registerLibrary(name, item)
-	case *Library:
-		if item != nil {
-			c.registerLibrary(name, *item)
-		}
 	case Trigger:
 		c.registerTrigger(name, item)
-	case *Trigger:
-		if item != nil {
-			c.registerTrigger(name, *item)
-		}
 	}
 }
 

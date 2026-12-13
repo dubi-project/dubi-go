@@ -38,18 +38,6 @@ func matchesAny(name string, patterns []string) bool {
 	return false
 }
 
-func resolveProfile(r *Registry, name string) (Profile, error) {
-	profiles := make(map[string]Profile)
-	if r != nil {
-		for _, entry := range r.Entries() {
-			if profile, ok := asProfile(entry.Value); ok {
-				profiles[entry.Name] = profile
-			}
-		}
-	}
-	return resolveProfiles(profiles, name)
-}
-
 // resolveProfiles expands parent Profiles references and detects cycles before
 // a profile is used to filter registrations.
 func resolveProfiles(profiles map[string]Profile, name string) (Profile, error) {
