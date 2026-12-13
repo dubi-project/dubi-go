@@ -224,6 +224,8 @@ func qualify(prefix string, attrs []slog.Attr) []slog.Attr {
 
 // logModule holds the process log settings and the Logbase writer.
 type logModule struct {
+	idle // Close keeps the writers: the process flushes them after every module closed
+
 	level   slog.LevelVar
 	console atomic.Bool
 	node    atomic.Pointer[string]
@@ -253,8 +255,6 @@ func newLogModule() *logModule {
 }
 
 func (l *logModule) enabled(level slog.Level) bool { return level >= l.level.Level() }
-
-func (*logModule) Register(string, any) {}
 
 func (l *logModule) Config(global Map) error {
 	section, _ := config.Section(global["log"])
@@ -311,13 +311,6 @@ func (l *logModule) Setup(*Context) error {
 	l.mu.Unlock()
 	return nil
 }
-func (*logModule) Open(*Context) error  { return nil }
-func (*logModule) Start(*Context) error { return nil }
-func (*logModule) Stop(*Context) error  { return nil }
-
-// Close keeps the writer: other modules may still log while they close.
-// The process flushes it after every module has closed.
-func (*logModule) Close(*Context) error { return nil }
 
 // Reset restores the defaults for a fresh process.
 func (l *logModule) Reset() {
@@ -362,8 +355,14 @@ func (l *logModule) baseName(name, project string) string {
 		return name
 	}
 	l.mu.Lock()
-	name = l.logbase
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	return l.resolveLocked(name, project)
+}
+
+func (l *logModule) resolveLocked(name, project string) string {
+	if name == "" {
+		name = l.logbase
+	}
 	if name == "" {
 		name = project
 	}
@@ -386,13 +385,7 @@ func (l *logModule) writerFor(base string) *client.Writer {
 	if l.conn != conn {
 		l.closeWriters(time.Second) // the connection changed
 	}
-	name := base
-	if name == "" {
-		name = l.logbase
-	}
-	if name == "" {
-		name = project
-	}
+	name := l.resolveLocked(base, project)
 	if writer := l.writers[name]; writer != nil {
 		return writer
 	}

@@ -47,9 +47,12 @@ type (
 )
 
 // basicModule mounts the basic catalogs as a process module.
-type basicModule struct{ *basic.Registry }
+type basicModule struct {
+	idle
+	*basic.Registry
+}
 
-var basics = &basicModule{basic.New()}
+var basics = &basicModule{Registry: basic.New()}
 
 func init() { Mount(basics) }
 
@@ -72,12 +75,7 @@ func (b *basicModule) Register(name string, value any) {
 	}
 }
 
-func (*basicModule) Config(base.Map) error  { return nil }
 func (b *basicModule) Setup(*Context) error { return b.Compile() }
-func (*basicModule) Open(*Context) error    { return nil }
-func (*basicModule) Start(*Context) error   { return nil }
-func (*basicModule) Stop(*Context) error    { return nil }
-func (*basicModule) Close(*Context) error   { return nil }
 
 // registerStatus defines a status and its default text (see Result).
 func registerStatus(key string, code Status, text string) {
@@ -193,9 +191,12 @@ func String(language, key string, args ...base.Any) string {
 // Codecs.
 
 // codecModule mounts the codec registry as a process module.
-type codecModule struct{ *codec.Registry }
+type codecModule struct {
+	idle
+	*codec.Registry
+}
 
-var codecs = &codecModule{codec.New()}
+var codecs = &codecModule{Registry: codec.New()}
 
 func init() { Mount(codecs) }
 
@@ -204,13 +205,6 @@ func (c *codecModule) Register(name string, value any) {
 		c.Registry.Register(name, item)
 	}
 }
-
-func (*codecModule) Config(base.Map) error { return nil }
-func (*codecModule) Setup(*Context) error  { return nil }
-func (*codecModule) Open(*Context) error   { return nil }
-func (*codecModule) Start(*Context) error  { return nil }
-func (*codecModule) Stop(*Context) error   { return nil }
-func (*codecModule) Close(*Context) error  { return nil }
 
 func (rt *process) Encode(name string, value base.Any) (base.Any, error) {
 	return codecs.Encode(name, value)
@@ -270,9 +264,12 @@ var (
 
 // authModule mounts the local Token service as a process module. A later
 // Dubi-backed implementation can keep the same process and Context API.
-type authModule struct{ *auth.Service }
+type authModule struct {
+	idle
+	*auth.Service
+}
 
-var tokens = &authModule{auth.New()}
+var tokens = &authModule{Service: auth.New()}
 
 func init() { Mount(tokens) }
 
@@ -283,11 +280,6 @@ func (a *authModule) Config(global base.Map) error {
 	return nil
 }
 
-func (*authModule) Register(string, any)   {}
-func (*authModule) Setup(*Context) error   { return nil }
-func (*authModule) Open(*Context) error    { return nil }
-func (*authModule) Start(*Context) error   { return nil }
-func (*authModule) Stop(*Context) error    { return nil }
 func (a *authModule) Close(*Context) error { a.ClearRevoked(); return nil }
 
 // NewTokenID creates a random identifier suitable for a Token ID or a

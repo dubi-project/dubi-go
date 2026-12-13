@@ -47,6 +47,7 @@ type Service struct {
 func (Service) Scope() string { return "core:service" }
 
 type coreModule struct {
+	idle
 	methods         map[string]Method
 	services        map[string]Service
 	libraries       map[string]Library
@@ -128,10 +129,6 @@ func (c *coreModule) Config(Map) error {
 	return nil
 }
 func (c *coreModule) Setup(*Context) error { c.setupTriggers(); return nil }
-func (*coreModule) Open(*Context) error    { return nil }
-func (*coreModule) Start(*Context) error   { return nil }
-func (*coreModule) Stop(*Context) error    { return nil }
-func (*coreModule) Close(*Context) error   { return nil }
 
 // Invoke calls a local Method or Service, falling back to BUS Request if absent.
 func (rt *process) Invoke(meta *Context, name string, value Map) (Map, Res) {

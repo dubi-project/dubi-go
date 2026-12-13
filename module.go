@@ -3,6 +3,8 @@ package dubi
 import (
 	"reflect"
 	"sync"
+
+	"github.com/dubi-project/dubi-go/base"
 )
 
 var mounted struct {
@@ -72,3 +74,14 @@ func globalModules() []Module {
 	mounted.RUnlock()
 	return items
 }
+
+// idle gives a built-in module the lifecycle methods it does not need.
+type idle struct{}
+
+func (idle) Register(string, any)  {}
+func (idle) Config(base.Map) error { return nil }
+func (idle) Setup(*Context) error  { return nil }
+func (idle) Open(*Context) error   { return nil }
+func (idle) Start(*Context) error  { return nil }
+func (idle) Stop(*Context) error   { return nil }
+func (idle) Close(*Context) error  { return nil }
