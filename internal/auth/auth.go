@@ -16,6 +16,7 @@ import (
 	"time"
 
 	base "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 const (
@@ -85,14 +86,14 @@ func (s *Service) Reset() {
 func (s *Service) Configure(section base.Map) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if value := strings.TrimSpace(fmt.Sprint(first(section, "secret", "key"))); value != "" && value != "<nil>" {
+	if value := strings.TrimSpace(fmt.Sprint(firstValue(section, "secret", "key"))); value != "" && value != "<nil>" {
 		s.secret = []byte(value)
 	}
-	if value := strings.TrimSpace(fmt.Sprint(first(section, "cookie", "cookie_name"))); value != "" && value != "<nil>" {
+	if value := strings.TrimSpace(fmt.Sprint(firstValue(section, "cookie", "cookie_name"))); value != "" && value != "<nil>" {
 		s.cookie = value
 	}
-	if value, exists := firstOK(section, "ttl", "expire", "expires"); exists {
-		if ttl, ok := duration(value); ok && ttl > 0 {
+	if value, exists := config.First(section, "ttl", "expire", "expires"); exists {
+		if ttl, ok := config.Duration(value); ok && ttl > 0 {
 			s.ttl = ttl
 		}
 	}
@@ -253,36 +254,7 @@ func newSecret() []byte {
 	return secret
 }
 
-func first(section base.Map, names ...string) any {
-	value, _ := firstOK(section, names...)
+func firstValue(section base.Map, names ...string) any {
+	value, _ := config.First(section, names...)
 	return value
-}
-
-func firstOK(section base.Map, names ...string) (any, bool) {
-	for _, name := range names {
-		for key, value := range section {
-			if strings.EqualFold(strings.TrimSpace(key), name) {
-				return value, true
-			}
-		}
-	}
-	return nil, false
-}
-
-func duration(value any) (time.Duration, bool) {
-	switch item := value.(type) {
-	case time.Duration:
-		return item, true
-	case int:
-		return time.Duration(item) * time.Second, true
-	case int64:
-		return time.Duration(item) * time.Second, true
-	case float64:
-		return time.Duration(item * float64(time.Second)), true
-	case string:
-		parsed, err := time.ParseDuration(strings.TrimSpace(item))
-		return parsed, err == nil
-	default:
-		return 0, false
-	}
 }

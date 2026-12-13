@@ -24,6 +24,7 @@ import (
 
 	dubi "github.com/dubi-project/dubi-go"
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // Module is the process-level HTTP module. It owns one set of configuration
@@ -84,7 +85,7 @@ func (i *Module) Config(global Map) error {
 	if !ok {
 		return nil
 	}
-	section, ok := asMap(value)
+	section, ok := config.Section(value)
 	if !ok {
 		return fmt.Errorf("web config must be an object")
 	}
@@ -954,7 +955,7 @@ func (s *serverState) applyCORS(writer stdhttp.ResponseWriter, request *stdhttp.
 	writer.Header().Set("Access-Control-Allow-Methods", strings.Join(methods, ", "))
 	headers := policy.headers
 	if len(headers) == 0 {
-		headers = stringList(request.Header.Get("Access-Control-Request-Headers"))
+		headers = config.Strings(request.Header.Get("Access-Control-Request-Headers"))
 	}
 	if len(headers) > 0 {
 		writer.Header().Set("Access-Control-Allow-Headers", strings.Join(headers, ", "))
@@ -976,13 +977,13 @@ func compileCORSPolicy(cross Map) corsPolicy {
 		return corsPolicy{}
 	}
 	policy := corsPolicy{
-		origins:     stringList(firstPresent(cross, "origins", "origin")),
-		methods:     stringList(firstPresent(cross, "methods", "method")),
-		headers:     stringList(firstPresent(cross, "headers", "header")),
-		credentials: boolValue(firstPresent(cross, "credentials", "credential")),
-		maxAge:      intValue(firstPresent(cross, "maxage", "max_age")),
+		origins:     config.Strings(firstPresent(cross, "origins", "origin")),
+		methods:     config.Strings(firstPresent(cross, "methods", "method")),
+		headers:     config.Strings(firstPresent(cross, "headers", "header")),
+		credentials: config.Bool(firstPresent(cross, "credentials", "credential")),
+		maxAge:      int(config.Int64(firstPresent(cross, "maxage", "max_age"))),
 	}
-	policy.allow = boolValue(cross["allow"]) || len(policy.origins) > 0 || len(policy.methods) > 0 || len(policy.headers) > 0
+	policy.allow = config.Bool(cross["allow"]) || len(policy.origins) > 0 || len(policy.methods) > 0 || len(policy.headers) > 0
 	return policy
 }
 

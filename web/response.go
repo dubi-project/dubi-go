@@ -19,6 +19,7 @@ import (
 
 	dubi "github.com/dubi-project/dubi-go"
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 type jsonBody struct{ value any }
@@ -339,7 +340,7 @@ func (ctx *Context) shouldCompress() bool {
 	if ctx == nil || ctx.HTTP.Request == nil || ctx.HTTP.Request.Method == stdhttp.MethodHead || ctx.Settings == nil {
 		return false
 	}
-	if !boolValue(ctx.Settings["compress"]) || ctx.HTTP.Response.Header().Get("Content-Encoding") != "" {
+	if !config.Bool(ctx.Settings["compress"]) || ctx.HTTP.Response.Header().Get("Content-Encoding") != "" {
 		return false
 	}
 	gzipQuality, wildcardQuality := -1.0, -1.0

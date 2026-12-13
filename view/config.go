@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
+	conf "github.com/dubi-project/dubi-go/internal/config"
 )
 
 type Config struct {
@@ -26,7 +27,7 @@ func parseConfig(global Map) (Config, error) {
 	if !exists {
 		return config, nil
 	}
-	section, ok := asMap(raw)
+	section, ok := conf.Section(raw)
 	if !ok {
 		return config, fmt.Errorf("view: config must be an object")
 	}
@@ -55,7 +56,7 @@ func parseConfig(global Map) (Config, error) {
 	config.Settings = Map{}
 	for _, key := range []string{"setting", "settings"} {
 		if value, exists := section[key]; exists {
-			settings, ok := asMap(value)
+			settings, ok := conf.Section(value)
 			if !ok {
 				return config, fmt.Errorf("view: %s must be an object", key)
 			}
@@ -65,15 +66,4 @@ func parseConfig(global Map) (Config, error) {
 		}
 	}
 	return config, nil
-}
-
-func asMap(value any) (Map, bool) {
-	switch value := value.(type) {
-	case Map:
-		return value, true
-	case map[string]any:
-		return Map(value), true
-	default:
-		return nil, false
-	}
 }

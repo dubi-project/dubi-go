@@ -2,11 +2,10 @@ package web
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/config"
 )
 
 // Config is the HTTP entry configuration of one process. A process serves
@@ -67,7 +66,7 @@ func configGroup(section Map, plural, singular string) (Map, error) {
 	var result Map
 	for _, name := range []string{singular, plural} {
 		if value, exists := section[name]; exists {
-			fields, ok := asMap(value)
+			fields, ok := config.Section(value)
 			if !ok {
 				return nil, fmt.Errorf("web.%s must be an object", name)
 			}
@@ -98,7 +97,7 @@ func parseOptions(section Map, defaults ServerOptions) (ServerOptions, error) {
 	}
 	for _, name := range []string{"option", "options"} {
 		if value, exists := section[name]; exists {
-			overlay, ok := asMap(value)
+			overlay, ok := config.Section(value)
 			if !ok {
 				return ServerOptions{}, fmt.Errorf("web.%s must be an object", name)
 			}
@@ -165,16 +164,17 @@ func parseConfig(section Map) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	config := Config{
-		Host:     stringValue(section["host"]),
-		Port:     intValue(section["port"]),
-		Static:   stringValue(section["static"]),
-		Require:  boolValue(section["require"]),
+	cross, _ := config.Section(section["cross"])
+	result := Config{
+		Host:     config.String(section["host"]),
+		Port:     int(config.Int64(section["port"])),
+		Static:   config.String(section["static"]),
+		Require:  config.Bool(section["require"]),
 		Settings: settings,
-		Cross:    mapValue(section["cross"]),
+		Cross:    cross.Clone(),
 		Options:  options,
 	}
-	return config, validateConfig(config)
+	return result, validateConfig(result)
 }
 
 func validateConfig(config Config) error {
@@ -191,29 +191,6 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func asMap(value any) (Map, bool) {
-	switch item := value.(type) {
-	case Map:
-		return item, true
-	case map[string]any:
-		result := Map{}
-		for key, value := range item {
-			result[key] = value
-		}
-		return result, true
-	default:
-		return nil, false
-	}
-}
-
-func mapValue(value any) Map {
-	mapped, ok := asMap(value)
-	if !ok {
-		return nil
-	}
-	return mapped.Clone()
-}
-
 func mergeMap(base, overlay Map) Map {
 	if base == nil && overlay == nil {
 		return nil
@@ -228,147 +205,36 @@ func mergeMap(base, overlay Map) Map {
 	return result
 }
 
-func stringValue(value any) string {
-	text, _ := value.(string)
-	return strings.TrimSpace(text)
-}
-
-func intValue(value any) int {
-	switch item := value.(type) {
-	case int:
-		return item
-	case int64:
-		return int(item)
-	case float64:
-		return int(item)
-	case string:
-		value, _ := strconv.Atoi(strings.TrimSpace(item))
-		return value
-	default:
-		return 0
-	}
-}
-
-func int64Value(value any) int64 {
-	switch item := value.(type) {
-	case int:
-		return int64(item)
-	case int8:
-		return int64(item)
-	case int16:
-		return int64(item)
-	case int32:
-		return int64(item)
-	case int64:
-		return item
-	case uint:
-		return int64(item)
-	case uint64:
-		return int64(item)
-	case float64:
-		return int64(item)
-	case string:
-		parsed, _ := strconv.ParseInt(strings.TrimSpace(item), 10, 64)
-		return parsed
-	default:
-		return 0
-	}
-}
-
-func durationValue(value any) time.Duration {
-	switch item := value.(type) {
-	case time.Duration:
-		return item
-	case int:
-		return time.Duration(item) * time.Second
-	case int64:
-		return time.Duration(item) * time.Second
-	case float64:
-		return time.Duration(item * float64(time.Second))
-	case string:
-		parsed, err := time.ParseDuration(strings.TrimSpace(item))
-		if err == nil {
-			return parsed
-		}
-	}
-	return 0
-}
-
 func firstDuration(value any, fallback time.Duration) time.Duration {
 	if value == nil {
 		return fallback
 	}
-	return durationValue(value)
+	d, _ := config.Duration(value)
+	return d
 }
 
 func firstInt64(value any, fallback int64) int64 {
 	if value == nil {
 		return fallback
 	}
-	return int64Value(value)
+	return config.Int64(value)
 }
 
 func firstBool(value any, fallback bool) bool {
 	if value == nil {
 		return fallback
 	}
-	return boolValue(value)
+	return config.Bool(value)
 }
 
 func firstStringList(value any, fallback []string) []string {
 	if value == nil {
 		return append([]string(nil), fallback...)
 	}
-	return stringList(value)
-}
-
-func boolValue(value any) bool {
-	switch item := value.(type) {
-	case bool:
-		return item
-	case string:
-		parsed, _ := strconv.ParseBool(strings.TrimSpace(item))
-		return parsed
-	default:
-		return false
-	}
+	return config.Strings(value)
 }
 
 func firstPresent(section Map, names ...string) any {
-	for _, name := range names {
-		if value, ok := section[name]; ok {
-			return value
-		}
-	}
-	return nil
-}
-
-func stringList(value any) []string {
-	switch item := value.(type) {
-	case string:
-		if item = strings.TrimSpace(item); item != "" {
-			return []string{item}
-		}
-	case []string:
-		return cleanStrings(item)
-	case []any:
-		result := make([]string, 0, len(item))
-		for _, value := range item {
-			if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
-				result = append(result, strings.TrimSpace(text))
-			}
-		}
-		return result
-	}
-	return nil
-}
-
-func cleanStrings(values []string) []string {
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			result = append(result, value)
-		}
-	}
-	return result
+	value, _ := config.First(section, names...)
+	return value
 }
