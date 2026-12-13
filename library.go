@@ -104,10 +104,7 @@ func (l *LibraryInvoker) Invoke(name string, values ...Map) Map {
 		l.meta = NewContext(context.Background())
 	}
 	fullName := joinLibraryName(l.name, normalizeLibraryName(name))
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	var data Map
 	if _, exists := core.methods[fullName]; !exists {
 		l.result = ResultOf(1, "library method not found: "+fullName)

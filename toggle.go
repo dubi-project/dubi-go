@@ -36,10 +36,7 @@ func (d *triggerDispatcher) toggle(name string, synchronous bool, values ...Map)
 	ctx := d.ctx
 	d.active.Add(len(methods))
 	d.mu.Unlock()
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	for _, method := range methods {
 		payload := config.Clone(value)
 		run := func() { defer d.active.Done(); invokeTrigger(ctx, name, method, payload) }

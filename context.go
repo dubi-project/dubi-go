@@ -213,10 +213,7 @@ func (m *Context) VerifyToken(value string) (Token, error) {
 // Auth issues an authenticated Token. Protocol-specific contexts can add
 // their route Kind before calling SignToken; the base Context leaves Kind empty.
 func (m *Context) Auth(payload ...Map) string {
-	var value Map
-	if len(payload) > 0 {
-		value = payload[0]
-	}
+	value := firstMap(payload)
 	token, err := m.SignToken(Token{Auth: true, Payload: value})
 	if err != nil {
 		m.result = ErrorResult(err)
@@ -326,10 +323,7 @@ func (m *Context) Result(value ...Res) Res {
 
 // Invoke calls a Method or Service through the process registry.
 func (m *Context) Invoke(name string, values ...Map) Map {
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	data, result := invokeRuntime(m, name, value, false)
 	m.result = result
 	return data
@@ -337,10 +331,7 @@ func (m *Context) Invoke(name string, values ...Map) Map {
 
 // Execute calls a local Method only.
 func (m *Context) Execute(name string, values ...Map) Map {
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	data, result := invokeRuntime(m, name, value, true)
 	m.result = result
 	return data

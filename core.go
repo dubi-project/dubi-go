@@ -107,15 +107,10 @@ func serviceListeners(listen string, listens []string) []string {
 }
 
 func (c *coreModule) Reset() {
-	triggers.shutdown()
+	c.Config(nil)
 	triggers.mu.Lock()
 	triggers.methods, triggers.ctx, triggers.cancel = nil, nil, nil
 	triggers.mu.Unlock()
-	c.methods = make(map[string]Method)
-	c.services = make(map[string]Service)
-	c.libraries = make(map[string]Library)
-	c.triggers = make(map[string][]Trigger)
-	c.triggerMethods = nil
 	c.triggerSequence = 0
 }
 
@@ -126,6 +121,14 @@ func (c *coreModule) Config(Map) error {
 	c.libraries = make(map[string]Library)
 	c.triggerMethods = nil
 	c.triggers = make(map[string][]Trigger)
+	return nil
+}
+
+// firstMap returns the optional Map argument, or nil.
+func firstMap(values []Map) Map {
+	if len(values) > 0 {
+		return values[0]
+	}
 	return nil
 }
 func (c *coreModule) Setup(*Context) error { c.setupTriggers(); return nil }
@@ -147,19 +150,13 @@ func (rt *process) Execute(meta *Context, name string, value Map) (Map, Res) {
 
 // Invoke calls a Method or Service registered in the process.
 func Invoke(name string, values ...Map) (Map, Res) {
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	return proc().Invoke(nil, name, value)
 }
 
 // Execute calls a Method registered in the process.
 func Execute(name string, values ...Map) (Map, Res) {
-	var value Map
-	if len(values) > 0 {
-		value = values[0]
-	}
+	value := firstMap(values)
 	return proc().Execute(nil, name, value)
 }
 
@@ -178,37 +175,16 @@ func (rt *process) invoke(meta *Context, name string, value Map, methodOnly bool
 	if rt == nil || core == nil {
 		return nil, ResultOf(1, "runtime is not ready")
 	}
-
-	var action Method
-	var settings Map
-	var dataDefinition Vars
-	var config any
 	if method, ok := core.methods[name]; ok {
-		action = method
-		settings = method.Settings
-		dataDefinition = method.Data
-		config = method
-	} else if !methodOnly {
-		if service, ok := core.services[name]; ok {
-			action = Method{
-				Name:     service.Name,
-				Desc:     service.Desc,
-				Nullable: service.Nullable,
-				Args:     service.Args,
-				Data:     service.Data,
-				Action:   service.Action,
-				Settings: service.Settings,
-			}
-			settings = service.Settings
-			dataDefinition = service.Data
-			config = service
-		} else {
-			return nil, ResultOf(1, "operation not found: "+name)
-		}
-	} else {
+		return rt.invokeDefinition(meta, name, value, method, method, overrides...)
+	}
+	if methodOnly {
 		return nil, ResultOf(1, "method not found: "+name)
 	}
-	return rt.invokeDefinition(meta, name, value, action, settings, dataDefinition, config, overrides...)
+	if service, ok := core.services[name]; ok {
+		return rt.invokeDefinition(meta, name, value, service.method(), service, overrides...)
+	}
+	return nil, ResultOf(1, "operation not found: "+name)
 }
 
 // invokeLocalService bypasses Method lookup and BUS routing, including when a
@@ -221,13 +197,18 @@ func (rt *process) invokeLocalService(meta *Context, name string, value Map) (Ma
 	if meta == nil {
 		meta = NewContext(context.Background())
 	}
-	action := Method{Action: service.Action, Args: service.Args}
-	data, result := rt.invokeDefinition(meta, name, value, action, service.Settings, service.Data, service)
+	data, result := rt.invokeDefinition(meta, name, value, service.method(), service)
 	return data, result, true
 }
 
-func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, settings Map, dataDefinition Vars, registration any, overrides ...Map) (Map, Res) {
-	settings = config.Clone(settings)
+// method is the Service as the Method that invocation runs.
+func (s Service) method() Method {
+	return Method{Name: s.Name, Desc: s.Desc, Nullable: s.Nullable, Args: s.Args,
+		Data: s.Data, Action: s.Action, Settings: s.Settings}
+}
+
+func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, registration any, overrides ...Map) (Map, Res) {
+	settings := config.Clone(action.Settings)
 	for _, overlay := range overrides {
 		if overlay == nil {
 			continue
@@ -249,8 +230,8 @@ func (rt *process) invokeDefinition(meta *Context, name string, value Map, actio
 		ctx.Args = args
 	}
 	data, result := invokeAction(action.Action, ctx)
-	if len(dataDefinition) > 0 && (result == nil || !result.Fail()) && data != nil {
-		mapped, mappingResult := rt.Mapping(dataDefinition, data)
+	if len(action.Data) > 0 && (result == nil || !result.Fail()) && data != nil {
+		mapped, mappingResult := rt.Mapping(action.Data, data)
 		if mappingResult != nil && mappingResult.Fail() {
 			return nil, mappingResult
 		}
