@@ -2,7 +2,6 @@ package dubi
 
 import (
 	"fmt"
-	"time"
 
 	base "github.com/dubi-project/dubi-go/base"
 	"github.com/dubi-project/dubi-go/internal/auth"
@@ -42,7 +41,7 @@ type (
 	// dynamic so application identity data needs no generic type.
 	Token = auth.Token
 	// MappingPlan is a compiled Vars definition, safe for concurrent use as
-	// long as the definition is not changed after PrepareMapping.
+	// long as the definition is not changed afterwards.
 	MappingPlan = mapping.Plan
 )
 
@@ -83,38 +82,33 @@ func registerStatus(key string, code Status, text string) {
 }
 
 // Mapping validates and converts data according to base.Vars.
-func (rt *process) Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
-	return rt.ApplyMapping(rt.PrepareMapping(config), data, values...)
+func Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
+	return applyMapping(prepareMapping(config), data, values...)
 }
 
-// PrepareMapping compiles a dynamic mapping definition for repeated use.
-// Mapping remains available for one-off definitions and keeps the flexible
-// map-based API used by application code.
-func (rt *process) PrepareMapping(config base.Vars) *MappingPlan {
+// prepareMapping compiles a mapping definition for repeated use. An empty
+// definition has no plan (nil).
+func prepareMapping(config base.Vars) *MappingPlan {
+	if len(config) == 0 {
+		return nil
+	}
 	return mapping.Compile(config)
 }
 
-// ApplyMapping applies a prepared mapping plan. A nil plan falls back to the
-// ordinary dynamic Mapping path so callers can keep optional definitions
-// simple.
-func (rt *process) ApplyMapping(plan *MappingPlan, data base.Map, values ...base.Map) (base.Map, base.Res) {
+// applyMapping applies a prepared mapping plan; a nil plan maps nothing.
+func applyMapping(plan *MappingPlan, data base.Map, values ...base.Map) (base.Map, base.Res) {
+	out := firstMap(values)
 	if plan == nil {
-		plan = mapping.Compile(nil)
-	}
-	out := base.Map{}
-	if len(values) > 0 && values[0] != nil {
-		out = values[0]
+		if out == nil {
+			out = base.Map{}
+		}
+		return out, nil
 	}
 	out, failure := plan.Apply(basicEnv{}, data, out)
 	if failure != nil {
 		return out, mappingError(failure.Custom, failure.Code, failure.Message)
 	}
 	return out, nil
-}
-
-// Mapping uses the process's basic type registry.
-func Mapping(config base.Vars, data base.Map, values ...base.Map) (base.Map, base.Res) {
-	return proc().Mapping(config, data, values...)
 }
 
 // basicEnv gives the mapping engine the registered types and codecs.
@@ -141,14 +135,8 @@ func mappingError(custom any, code int, fallback string) base.Res {
 	}
 }
 
-func (rt *process) Mimetype(ext string, defaults ...string) string {
-	return basics.Mimetype(ext, defaults...)
-}
-
 // Mimetype returns the MIME type registered for a file extension.
-func Mimetype(ext string, defaults ...string) string {
-	return proc().Mimetype(ext, defaults...)
-}
+func Mimetype(ext string, defaults ...string) string { return basics.Mimetype(ext, defaults...) }
 
 // Expressions returns a copy of a named regular's expressions, or defaults.
 func Expressions(name string, defaults ...string) []string {
@@ -159,33 +147,14 @@ func Expressions(name string, defaults ...string) []string {
 func Match(name, value string) bool { return basics.Match(name, value) }
 
 // StatusCode returns the internal code registered for a status key.
-func (rt *process) StatusCode(key string, defaults ...int) int {
-	return basics.StatusCode(key, defaults...)
-}
-
-func StatusCode(key string, defaults ...int) int {
-	return proc().StatusCode(key, defaults...)
-}
+func StatusCode(key string, defaults ...int) int { return basics.StatusCode(key, defaults...) }
 
 // Languages returns the registered languages.
-func Languages() map[string]Language { return proc().Languages() }
-
-func (rt *process) Languages() map[string]Language {
-	return basics.Languages()
-}
-
-// DetectLanguage selects the first registered language accepted by a header.
-func (rt *process) DetectLanguage(header string, fallback ...string) string {
-	return basics.DetectLanguage(header, fallback...)
-}
+func Languages() map[string]Language { return basics.Languages() }
 
 // String resolves one registered translation key.
-func (rt *process) String(language, key string, args ...base.Any) string {
-	return basics.Text(language, key, args...)
-}
-
 func String(language, key string, args ...base.Any) string {
-	return proc().String(language, key, args...)
+	return basics.Text(language, key, args...)
 }
 
 // Codecs.
@@ -206,16 +175,17 @@ func (c *codecModule) Register(name string, value any) {
 	}
 }
 
-func (rt *process) Encode(name string, value base.Any) (base.Any, error) {
-	return codecs.Encode(name, value)
-}
+// Encode encodes value with a registered codec.
+func Encode(name string, value base.Any) (base.Any, error) { return codecs.Encode(name, value) }
 
-func (rt *process) Decode(name string, data base.Any, target base.Any) (base.Any, error) {
+// Decode decodes data with a registered codec, into target when given.
+func Decode(name string, data base.Any, target base.Any) (base.Any, error) {
 	return codecs.Decode(name, data, target)
 }
 
-func (rt *process) Marshal(name string, value base.Any) ([]byte, error) {
-	encoded, err := rt.Encode(name, value)
+// Marshal encodes value with a registered codec that produces bytes.
+func Marshal(name string, value base.Any) ([]byte, error) {
+	encoded, err := Encode(name, value)
 	if err != nil {
 		return nil, err
 	}
@@ -225,25 +195,10 @@ func (rt *process) Marshal(name string, value base.Any) ([]byte, error) {
 	return nil, fmt.Errorf("dubi: codec %q returned %T, want []byte", name, encoded)
 }
 
-func (rt *process) Unmarshal(name string, data []byte, target base.Any) error {
-	_, err := rt.Decode(name, data, target)
-	return err
-}
-
-func Encode(name string, value base.Any) (base.Any, error) {
-	return proc().Encode(name, value)
-}
-
-func Decode(name string, data base.Any, target base.Any) (base.Any, error) {
-	return proc().Decode(name, data, target)
-}
-
-func Marshal(name string, value base.Any) ([]byte, error) {
-	return proc().Marshal(name, value)
-}
-
+// Unmarshal decodes data into target with a registered codec.
 func Unmarshal(name string, data []byte, target base.Any) error {
-	return proc().Unmarshal(name, data, target)
+	_, err := Decode(name, data, target)
+	return err
 }
 
 // Tokens.
@@ -286,40 +241,15 @@ func (a *authModule) Close(*Context) error { a.ClearRevoked(); return nil }
 // revocation key.
 func NewTokenID() string { return auth.NewID() }
 
-func (rt *process) issueToken(value Token) (string, Token, error) {
-	return tokens.Issue(value)
-}
-
 // SignToken signs a Token using the process auth service.
-func (rt *process) SignToken(value Token) (string, error) {
-	result, _, err := rt.issueToken(value)
+func SignToken(value Token) (string, error) {
+	result, _, err := tokens.Issue(value)
 	return result, err
 }
 
 // VerifyToken verifies a Token and checks its local revocation table.
-func (rt *process) VerifyToken(value string) (Token, error) {
-	return tokens.Verify(value)
-}
+func VerifyToken(value string) (Token, error) { return tokens.Verify(value) }
 
 // RevokeToken revokes a Token ID until the supplied Unix expiry. When no
 // expiry is supplied, the process default token lifetime is used.
-func (rt *process) RevokeToken(id string, expires ...int64) error {
-	return tokens.Revoke(id, expires...)
-}
-
-// AuthCookieName returns the configured local auth cookie name.
-func (rt *process) AuthCookieName() string { return tokens.Cookie() }
-
-// AuthTTL returns the configured local Token lifetime.
-func (rt *process) AuthTTL() time.Duration { return tokens.TTL() }
-
-// SignToken signs a Token using the process auth service.
-func SignToken(value Token) (string, error) { return proc().SignToken(value) }
-
-// VerifyToken verifies a Token using the process auth service.
-func VerifyToken(value string) (Token, error) { return proc().VerifyToken(value) }
-
-// RevokeToken revokes a Token ID on the process auth service.
-func RevokeToken(id string, expires ...int64) error {
-	return proc().RevokeToken(id, expires...)
-}
+func RevokeToken(id string, expires ...int64) error { return tokens.Revoke(id, expires...) }

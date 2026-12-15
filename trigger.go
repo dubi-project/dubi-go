@@ -83,7 +83,7 @@ func (c *coreModule) setupTriggers() {
 					break
 				}
 			}
-			c.methods[internal] = Method{
+			method := Method{
 				Name: definition.Name, Desc: definition.Desc,
 				Args: cloneTriggerVars(definition.Args, definition.Nullable), Data: definition.Data,
 				Settings: definition.Settings,
@@ -96,6 +96,7 @@ func (c *coreModule) setupTriggers() {
 					return nil, ctx.Result()
 				},
 			}
+			c.methods[internal] = method.operation()
 			c.triggerMethods = append(c.triggerMethods, internal)
 			methods[name] = append(methods[name], internal)
 		}

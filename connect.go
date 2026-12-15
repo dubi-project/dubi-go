@@ -13,21 +13,11 @@ import (
 	"github.com/dubi-project/dubi-go/internal/config"
 )
 
-// connection is the process's verified link to DUBI. The Tenant comes from the
-// Token through /v1/me; it is never configured.
-type connection struct {
-	client *client.Client
-	tenant string
-
-	mu         sync.Mutex
-	cachebases map[string]string // Cachebase key -> ID
-}
-
+// connectionState is the process's link to DUBI.
 type connectionState struct {
-	mu   sync.Mutex
-	conn *connection
-	// ready mirrors conn for hot paths that must not wait for a connection.
-	ready atomic.Pointer[connection]
+	mu sync.Mutex // held while connecting
+	// ready is the verified connection, nil until there is one.
+	ready atomic.Pointer[client.Client]
 }
 
 // Connect sets the process connection explicitly and verifies it. It is the
@@ -56,12 +46,16 @@ func (rt *process) Connected() bool {
 }
 
 // connect returns the verified connection, creating it on first use. A failed
-// attempt is not cached, so the next call tries again.
-func (rt *process) connect(ctx context.Context) (*connection, Res) {
+// attempt is not cached, so the next call tries again. The Tenant comes from
+// the Token through /v1/me; it is never configured.
+func (rt *process) connect(ctx context.Context) (*client.Client, Res) {
+	if conn := rt.link.ready.Load(); conn != nil {
+		return conn, OK
+	}
 	rt.link.mu.Lock()
 	defer rt.link.mu.Unlock()
-	if rt.link.conn != nil {
-		return rt.link.conn, OK
+	if conn := rt.link.ready.Load(); conn != nil {
+		return conn, OK
 	}
 	rt.mu.Lock()
 	b := rt.bootstrap
@@ -88,18 +82,15 @@ func (rt *process) connect(ctx context.Context) (*connection, Res) {
 	if me.TenantID == "" {
 		return nil, dubiResult(errors.New("identity response has no tenant"))
 	}
-	conn := &connection{client: c, tenant: me.TenantID, cachebases: map[string]string{}}
-	rt.link.conn = conn
-	rt.link.ready.Store(conn)
 	rt.mu.Lock()
 	rt.identity.Tenant = me.TenantID
 	rt.mu.Unlock()
-	return conn, OK
+	rt.link.ready.Store(c)
+	return c, OK
 }
 
 func (rt *process) resetConnection() {
 	rt.link.mu.Lock()
-	rt.link.conn = nil
 	rt.link.ready.Store(nil)
 	rt.link.mu.Unlock()
 }
@@ -113,7 +104,7 @@ func NextID(ctx context.Context) (int64, error) {
 	if res.Fail() {
 		return 0, res
 	}
-	id, err := conn.client.NextID(ctx)
+	id, err := conn.NextID(ctx)
 	if err != nil {
 		return 0, dubiResult(err)
 	}
@@ -142,7 +133,7 @@ func NextID36(ctx context.Context) (string, error) {
 // leasedID returns a cluster ID already at hand, without waiting.
 func leasedID() (string, bool) {
 	if conn := proc().link.ready.Load(); conn != nil {
-		if id, ok := conn.client.TryNextID(); ok {
+		if id, ok := conn.TryNextID(); ok {
 			return client.FormatID(id), true
 		}
 	}

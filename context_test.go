@@ -60,17 +60,17 @@ func TestRegisteredBasicsReachTheProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close(context.Background())
-	if result, res := rt.Mapping(Vars{"score": {Type: "positive"}}, Map{"score": 3}); res != nil || result["score"] != int64(3) {
+	if result, res := Mapping(Vars{"score": {Type: "positive"}}, Map{"score": 3}); res != nil || result["score"] != int64(3) {
 		t.Fatalf("registered type = %#v, %v", result, res)
 	}
 	if _, res := Mapping(Vars{"name": {Required: true}}, nil); res == nil || res.Code() != 400 || res.Status() != "missing argument: name" {
 		t.Fatalf("mapping failure = %#v", res)
 	}
-	if got := invalid.With("email").Error(); got != "无效电子邮箱: email" || rt.StatusCode("test.invalid.email") != 91 {
+	if got := invalid.With("email").Error(); got != "无效电子邮箱: email" || StatusCode("test.invalid.email") != 91 {
 		t.Fatalf("result text = %q", got)
 	}
 	meta := NewContext(context.Background())
-	meta.Language(rt.DetectLanguage("zh-CN"))
+	meta.Language(basics.DetectLanguage("zh-CN"))
 	if got := meta.String("hello.world", "Dubi"); got != "你好，Dubi" {
 		t.Fatalf("meta translation = %q", got)
 	}

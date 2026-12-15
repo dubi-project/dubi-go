@@ -96,7 +96,8 @@ var bus busController
 // implementation is allocated.
 func (b *busController) prepare(rt *process) error {
 	b.stop()
-	for _, item := range serviceCatalog() {
+	services := serviceCatalog()
+	for _, item := range services {
 		for _, delay := range item.Retry {
 			if delay < 0 {
 				return fmt.Errorf("dubi: service %q has a negative retry delay", item.Name)
@@ -109,7 +110,7 @@ func (b *busController) prepare(rt *process) error {
 	if err != nil {
 		return err
 	}
-	memory := newMemoryBus(serviceCatalog(), options)
+	memory := newMemoryBus(services, options)
 	b.mu.Lock()
 	b.memory = memory
 	b.mu.Unlock()
@@ -259,6 +260,11 @@ func deliverLocal(meta *Context, name string, value Map) (data Map, result Res, 
 			data, result, found = nil, ErrorResult(fmt.Errorf("dubi: service %q panic: %v", name, recovered)), true
 		}
 	}()
+	service, found := core.services[name]
+	if !found {
+		return nil, ErrorResult(fmt.Errorf("%w: %s", ErrBusNoService, name)), false
+	}
 	local.attempt = meta.Attempt()
-	return proc().invokeLocalService(local, name, value)
+	data, result = service.op.invoke(local, name, value)
+	return data, result, true
 }

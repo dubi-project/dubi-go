@@ -17,7 +17,10 @@ type Type struct {
 // Types groups named type definitions for bulk registration.
 type Types map[string]Type
 
-func (items Types) Registrations() map[string]any {
+func (items Types) Registrations() map[string]any { return Entries(items) }
+
+// Entries returns a catalog's items as individual registrations.
+func Entries[T any](items map[string]T) map[string]any {
 	entries := make(map[string]any, len(items))
 	for name, value := range items {
 		entries[name] = value
@@ -34,15 +37,9 @@ func (Status) Foundation() bool { return true }
 // Statuses is the status key to internal code catalog.
 type Statuses map[string]Status
 
-func (Statuses) Scope() string    { return "basic:status" }
-func (Statuses) Foundation() bool { return true }
-func (items Statuses) Registrations() map[string]any {
-	entries := make(map[string]any, len(items))
-	for name, value := range items {
-		entries[name] = value
-	}
-	return entries
-}
+func (Statuses) Scope() string                       { return "basic:status" }
+func (Statuses) Foundation() bool                    { return true }
+func (items Statuses) Registrations() map[string]any { return Entries(items) }
 
 func (Type) Scope() string    { return "basic:type" }
 func (Type) Foundation() bool { return true }
@@ -85,10 +82,4 @@ func (Regular) Foundation() bool { return true }
 // Regulars groups named regular expressions for bulk registration.
 type Regulars map[string]Regular
 
-func (items Regulars) Registrations() map[string]any {
-	entries := make(map[string]any, len(items))
-	for name, value := range items {
-		entries[name] = value
-	}
-	return entries
-}
+func (items Regulars) Registrations() map[string]any { return Entries(items) }

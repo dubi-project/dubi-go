@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	base "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
 )
 
 // Codec is a named encoder and decoder.
@@ -25,13 +26,7 @@ func (Codec) Foundation() bool { return true }
 // Codecs groups named codecs for bulk registration.
 type Codecs map[string]Codec
 
-func (items Codecs) Registrations() map[string]any {
-	entries := make(map[string]any, len(items))
-	for name, value := range items {
-		entries[name] = value
-	}
-	return entries
-}
+func (items Codecs) Registrations() map[string]any { return basic.Entries(items) }
 
 // Registry holds codecs by lower-case name and alias.
 type Registry struct {

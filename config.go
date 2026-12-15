@@ -63,12 +63,12 @@ func (rt *process) loadConfig() error {
 // /{project}, overlaid by /{project}/{profile}. Neither needs to exist.
 // found reports whether the Profile's own key does; without it a "profile"
 // section in /{project} does not count, so it cannot define every Profile.
-func (conn *connection) remoteConfig(ctx context.Context, project, profile string) (settings Map, found bool, err error) {
+func remoteConfig(ctx context.Context, conn *client.Client, project, profile string) (settings Map, found bool, err error) {
 	key := "/" + project
 	if profile != "" {
 		key += "/" + profile
 	}
-	resolved, err := conn.client.Config().Resolve(ctx, key)
+	resolved, err := conn.Config().Resolve(ctx, key)
 	if errors.Is(err, client.ErrNotFound) {
 		return nil, false, nil
 	}

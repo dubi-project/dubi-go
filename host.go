@@ -23,7 +23,7 @@ type Host interface {
 	AllEntries() []Entry
 
 	// PrepareMapping compiles a dynamic mapping definition. Plans are safe to
-	// reuse for concurrent requests.
+	// reuse for concurrent requests. An empty definition has no plan (nil).
 	PrepareMapping(config Vars) *MappingPlan
 	// ApplyMapping applies a prepared plan.
 	ApplyMapping(plan *MappingPlan, data Map, values ...Map) (Map, Res)
@@ -50,13 +50,13 @@ func (moduleHost) LookupScope(scope, name string) (any, bool) {
 func (moduleHost) Entries() []Entry    { return proc().Entries() }
 func (moduleHost) AllEntries() []Entry { return proc().AllEntries() }
 
-func (moduleHost) PrepareMapping(config Vars) *MappingPlan { return proc().PrepareMapping(config) }
+func (moduleHost) PrepareMapping(config Vars) *MappingPlan { return prepareMapping(config) }
 func (moduleHost) ApplyMapping(plan *MappingPlan, data Map, values ...Map) (Map, Res) {
-	return proc().ApplyMapping(plan, data, values...)
+	return applyMapping(plan, data, values...)
 }
 
-func (moduleHost) AuthCookieName() string { return proc().AuthCookieName() }
-func (moduleHost) AuthTTL() time.Duration { return proc().AuthTTL() }
+func (moduleHost) AuthCookieName() string { return tokens.Cookie() }
+func (moduleHost) AuthTTL() time.Duration { return tokens.TTL() }
 func (moduleHost) DetectLanguage(header string, fallback ...string) string {
-	return proc().DetectLanguage(header, fallback...)
+	return basics.DetectLanguage(header, fallback...)
 }

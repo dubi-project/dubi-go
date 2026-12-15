@@ -44,10 +44,7 @@ func registerNotification(name string, value any) bool {
 		return false
 	}
 	definition.Args = cloneTriggerVars(definition.Args, false)
-	item := notificationDefinition{value: definition}
-	if len(definition.Args) > 0 {
-		item.plan = proc().PrepareMapping(definition.Args)
-	}
+	item := notificationDefinition{value: definition, plan: prepareMapping(definition.Args)}
 	notifications.Lock()
 	defer notifications.Unlock()
 	if notifications.items == nil {
@@ -96,7 +93,7 @@ func notifyBus(meta *Context, name string, value Map) error {
 	defer done()
 	value = config.Clone(value)
 	if definition.plan != nil {
-		mapped, result := proc().ApplyMapping(definition.plan, value)
+		mapped, result := applyMapping(definition.plan, value)
 		if result != nil && result.Fail() {
 			return result
 		}

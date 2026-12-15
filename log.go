@@ -141,7 +141,7 @@ func (b LogBase) open() (*client.Logbase, context.Context, error) {
 	if res.Fail() {
 		return nil, ctx, res
 	}
-	return conn.client.Logbase(logs.baseName(b.name, proc().Identity().Project)), ctx, nil
+	return conn.Logbase(logs.baseName(b.name, proc().Identity().Project)), ctx, nil
 }
 
 // Debug, Info, Warn and Error write a process record, outside any request.
@@ -233,7 +233,7 @@ type logModule struct {
 	mu      sync.Mutex
 	logbase string                    // empty: the Project's
 	writers map[string]*client.Writer // by Logbase name
-	conn    *connection               // the connection the writers belong to
+	conn    *client.Client            // the connection the writers belong to
 	stopped bool                      // after End, records stay on the console
 
 	dropped  atomic.Uint64
@@ -389,7 +389,7 @@ func (l *logModule) writerFor(base string) *client.Writer {
 	if writer := l.writers[name]; writer != nil {
 		return writer
 	}
-	writer, err := conn.client.Logbase(name).NewWriter(client.WriterOptions{Gzip: true})
+	writer, err := conn.Logbase(name).NewWriter(client.WriterOptions{Gzip: true})
 	if err != nil {
 		return nil
 	}

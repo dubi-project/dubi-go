@@ -177,7 +177,7 @@ func (b CacheBase) open() (*client.Cache, context.Context, error) {
 	if res.Fail() {
 		return nil, ctx, res
 	}
-	return conn.client.Cachebase(b.baseName()), ctx, nil
+	return conn.Cachebase(b.baseName()), ctx, nil
 }
 
 // baseName is the Cachebase key: the Project's unless one was named.

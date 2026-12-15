@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"maps"
 	"runtime"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -53,28 +53,47 @@ func parseMemoryBusOptions(config Map) (memoryBusOptions, error) {
 }
 
 type memoryBus struct {
-	mu        sync.Mutex
-	services  map[string][]serviceInfo
-	listeners map[string][]serviceInfo
-	cursors   map[string]uint64
-	ctx       context.Context
-	ready     bool
-	active    sync.WaitGroup
-	workers   chan struct{}
-	capacity  int
-	pending   int
-	failures  []BusFailure
+	// services and listeners do not change after newMemoryBus.
+	services  map[string]serviceInfo
+	listeners map[string][]*listenerGroup // by Notification name, one per Group
+
+	mu       sync.Mutex
+	ctx      context.Context
+	ready    bool
+	active   sync.WaitGroup
+	workers  chan struct{}
+	capacity int
+	pending  int
+	failures []BusFailure
+}
+
+// listenerGroup is the services of one Group listening to a Notification.
+// Each Notification goes to one of them in turn, like a broker queue group.
+type listenerGroup struct {
+	name    string
+	members []serviceInfo
+	next    atomic.Uint64
+}
+
+func (g *listenerGroup) pick() serviceInfo {
+	return g.members[(g.next.Add(1)-1)%uint64(len(g.members))]
 }
 
 func newMemoryBus(services []serviceInfo, options memoryBusOptions) *memoryBus {
 	b := &memoryBus{
-		services: make(map[string][]serviceInfo), listeners: make(map[string][]serviceInfo), cursors: make(map[string]uint64),
+		services: make(map[string]serviceInfo), listeners: make(map[string][]*listenerGroup),
 		workers: make(chan struct{}, options.workers), capacity: options.capacity,
 	}
 	for _, service := range services {
-		b.services[service.Name] = append(b.services[service.Name], service)
+		b.services[service.Name] = service
 		for _, name := range service.Listens {
-			b.listeners[name] = append(b.listeners[name], service)
+			index := slices.IndexFunc(b.listeners[name], func(g *listenerGroup) bool { return g.name == service.Group })
+			if index < 0 {
+				index = len(b.listeners[name])
+				b.listeners[name] = append(b.listeners[name], &listenerGroup{name: service.Group})
+			}
+			group := b.listeners[name][index]
+			group.members = append(group.members, service)
 		}
 	}
 	return b
@@ -93,106 +112,67 @@ func (b *memoryBus) stop() {
 	b.active.Wait()
 }
 
-func (b *memoryBus) choose(key string, services []serviceInfo) serviceInfo {
-	index := b.cursors[key] % uint64(len(services))
-	b.cursors[key]++
-	return services[index]
-}
-
 func (b *memoryBus) Request(meta *Context, name string, value Map) (Map, Res) {
-	b.mu.Lock()
-	if !b.ready || b.ctx.Err() != nil {
-		b.mu.Unlock()
-		return nil, ErrorResult(ErrBusNotReady)
-	}
-	services := b.services[name]
-	if len(services) == 0 {
-		b.mu.Unlock()
-		return nil, ErrorResult(fmt.Errorf("%w: %s", ErrBusNoService, name))
-	}
-	service := b.choose("request:"+name, services)
-	b.mu.Unlock()
-	if err := meta.std().Err(); err != nil {
-		return nil, ErrorResult(err)
-	}
-	return invokeBusService(meta, service.Name, value)
+	data, result, _ := deliverLocal(meta, name, value)
+	return data, result
 }
 
+// Broadcast and Dispatch to a service nobody registered are dropped. They
+// differ only between processes, which a memory BUS does not have.
 func (b *memoryBus) Broadcast(meta *Context, name string, value Map) error {
-	return b.submit(meta, "broadcast", name, value)
-}
-func (b *memoryBus) Dispatch(meta *Context, name string, value Map) error {
-	return b.submit(meta, "dispatch", name, value)
-}
-func (b *memoryBus) Enqueue(meta *Context, name string, value Map) error {
-	return b.submit(meta, "enqueue", name, value)
+	if service, ok := b.services[name]; ok {
+		return b.submit(meta, value, false, "", service)
+	}
+	return nil
 }
 
-func (b *memoryBus) submit(meta *Context, mode, name string, value Map) error {
-	if err := meta.std().Err(); err != nil {
-		return err
+func (b *memoryBus) Dispatch(meta *Context, name string, value Map) error {
+	return b.Broadcast(meta, name, value)
+}
+
+func (b *memoryBus) Enqueue(meta *Context, name string, value Map) error {
+	if service, ok := b.services[name]; ok {
+		return b.submit(meta, value, true, "", service)
 	}
+	return fmt.Errorf("%w: %s", ErrBusNoService, name)
+}
+
+func (b *memoryBus) Notify(meta *Context, name string, value Map) error {
+	groups := b.listeners[name]
+	if len(groups) == 0 {
+		return nil // A Notification without listeners is dropped.
+	}
+	selected := make([]serviceInfo, len(groups))
+	for i, group := range groups {
+		selected[i] = group.pick()
+	}
+	return b.submit(meta, value, true, name, selected...)
+}
+
+// submit starts one delivery per service, all or none. A task is retried and
+// its final failure recorded; notification is its source, if any.
+func (b *memoryBus) submit(meta *Context, value Map, task bool, notification string, services ...serviceInfo) error {
 	b.mu.Lock()
 	if !b.ready || b.ctx.Err() != nil {
 		b.mu.Unlock()
 		return ErrBusNotReady
 	}
-	services := b.services[name]
-	if mode == "notify" {
-		services = b.listeners[name]
-	}
-	if len(services) == 0 {
+	if len(services) > b.capacity-b.pending {
 		b.mu.Unlock()
-		if mode == "enqueue" {
-			return fmt.Errorf("%w: %s", ErrBusNoService, name)
-		}
-		return nil // Fire-and-forget notifications without subscribers are dropped.
+		return ErrBusFull
 	}
-	var selected []serviceInfo
-	switch mode {
-	case "broadcast":
-		selected = services
-	case "enqueue":
-		selected = []serviceInfo{b.choose("enqueue:"+name, services)}
-	case "dispatch", "notify":
-		// Emulate broker queue-group delivery in memory. This selection is local
-		// to this implementation.
-		groups := make(map[string][]serviceInfo)
-		for _, service := range services {
-			groups[service.Group] = append(groups[service.Group], service)
-		}
-		names := slices.Sorted(maps.Keys(groups))
-		for _, group := range names {
-			// A length prefix prevents ambiguous name/group cursor keys.
-			key := fmt.Sprintf("%s:%d:%s%s", mode, len(name), name, group)
-			selected = append(selected, b.choose(key, groups[group]))
-		}
-	}
-	if len(selected) > b.capacity-b.pending {
-		b.mu.Unlock()
-		return ErrBusFull // Fan-out admission is atomic; no partial send.
-	}
-	b.pending += len(selected)
-	b.active.Add(len(selected))
+	b.pending += len(services)
+	b.active.Add(len(services))
 	lifetime := b.ctx
 	b.mu.Unlock()
-	queue := mode == "enqueue" || mode == "notify"
-	notification := ""
-	if mode == "notify" {
-		notification = name
-	}
-	for _, service := range selected {
-		// The subscription destination is now fixed. Notify enters the same
-		// task executor as Enqueue without another send or recipient selection.
+	for _, service := range services {
 		// Detach from the entry request lifetime, including pooled Web Context.
-		snapshot := copyBusContext(meta, lifetime, true)
-		payload := config.Clone(value)
-		go b.run(snapshot, service, payload, queue, notification)
+		go b.run(copyBusContext(meta, lifetime, true), service, config.Clone(value), task, notification)
 	}
 	return nil
 }
 
-func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue bool, notification string) {
+func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, task bool, notification string) {
 	defer func() {
 		b.mu.Lock()
 		b.pending--
@@ -200,9 +180,6 @@ func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue b
 		b.active.Done()
 	}()
 	for attempt := 1; ; attempt++ {
-		if meta.std().Err() != nil {
-			return
-		}
 		select {
 		case <-meta.std().Done():
 			return
@@ -215,10 +192,10 @@ func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue b
 		// A fresh Context and payload on every attempt keep mutations from leaking
 		// across retries; the immutable task ID remains the same.
 		invocation := copyBusContext(meta, meta.std(), false)
-		if queue {
+		if task {
 			invocation.attempt = attempt
 		}
-		_, result := invokeBusService(invocation, service.Name, config.Clone(payload))
+		_, result, _ := deliverLocal(invocation, service.Name, config.Clone(payload))
 		<-b.workers
 		if result == nil || result.OK() {
 			return
@@ -226,7 +203,7 @@ func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue b
 		if meta.std().Err() != nil {
 			return
 		}
-		if !queue {
+		if !task {
 			log.Printf("dubi: BUS delivery to %q failed: %v", service.Name, result)
 			return
 		}
@@ -243,11 +220,6 @@ func (b *memoryBus) run(meta *Context, service serviceInfo, payload Map, queue b
 		case <-timer.C:
 		}
 	}
-}
-
-func invokeBusService(meta *Context, name string, value Map) (Map, Res) {
-	data, result, _ := deliverLocal(meta, name, value)
-	return data, result
 }
 
 func (b *memoryBus) recordFailure(failure BusFailure) {
@@ -270,8 +242,4 @@ func (b *memoryBus) Failures() []BusFailure {
 		failures[i].Value = config.Clone(failures[i].Value)
 	}
 	return failures
-}
-
-func (b *memoryBus) Notify(meta *Context, name string, value Map) error {
-	return b.submit(meta, "notify", name, value)
 }

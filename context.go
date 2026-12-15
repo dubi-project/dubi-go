@@ -186,7 +186,7 @@ func (m *Context) Token(value ...string) string {
 // SignToken signs a Token using the process auth service and records it as the
 // current verified Token when successful.
 func (m *Context) SignToken(value Token) (string, error) {
-	encoded, issued, err := proc().issueToken(value)
+	encoded, issued, err := tokens.Issue(value)
 	if err != nil {
 		return "", err
 	}
@@ -323,16 +323,14 @@ func (m *Context) Result(value ...Res) Res {
 
 // Invoke calls a Method or Service through the process registry.
 func (m *Context) Invoke(name string, values ...Map) Map {
-	value := firstMap(values)
-	data, result := invokeRuntime(m, name, value, false)
+	data, result := proc().Invoke(m, name, firstMap(values))
 	m.result = result
 	return data
 }
 
 // Execute calls a local Method only.
 func (m *Context) Execute(name string, values ...Map) Map {
-	value := firstMap(values)
-	data, result := invokeRuntime(m, name, value, true)
+	data, result := proc().Execute(m, name, firstMap(values))
 	m.result = result
 	return data
 }

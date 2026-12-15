@@ -48,29 +48,53 @@ func (Service) Scope() string { return "core:service" }
 
 type coreModule struct {
 	idle
-	methods         map[string]Method
-	services        map[string]Service
+	methods         map[string]*operation
+	services        map[string]localService
 	libraries       map[string]Library
 	triggers        map[string][]Trigger
 	triggerMethods  []string
 	triggerSequence uint64
 }
 
-var core = &coreModule{
-	methods:   make(map[string]Method),
-	services:  make(map[string]Service),
-	libraries: make(map[string]Library),
-	triggers:  make(map[string][]Trigger),
+// operation is a registered Method or Service prepared for calls: its
+// definitions are compiled once, not on every call.
+type operation struct {
+	registration any // the Method or Service, as Context.Config
+	action       any
+	settings     Map
+	args, data   *MappingPlan // nil without a definition
 }
 
+// localService is a registered Service and its operation.
+type localService struct {
+	Service
+	op *operation
+}
+
+func newOperation(registration, action any, settings Map, args, data Vars) *operation {
+	return &operation{registration: registration, action: action, settings: settings,
+		args: prepareMapping(args), data: prepareMapping(data)}
+}
+
+func (m Method) operation() *operation {
+	return newOperation(m, m.Action, m.Settings, m.Args, m.Data)
+}
+
+func (s Service) operation() *operation {
+	return newOperation(s, s.Action, s.Settings, s.Args, s.Data)
+}
+
+var core = &coreModule{}
+
 func init() {
+	core.clear()
 	Mount(core)
 }
 
 func (c *coreModule) Register(name string, value any) {
 	switch item := deref(value).(type) {
 	case Method:
-		c.methods[name] = item
+		c.methods[name] = item.operation()
 	case Service:
 		c.registerService(name, item)
 	case Library:
@@ -87,7 +111,7 @@ func (c *coreModule) registerService(name string, service Service) {
 	service.Settings = config.Clone(service.Settings)
 	service.Args = cloneTriggerVars(service.Args, false)
 	service.Data = cloneTriggerVars(service.Data, false)
-	c.services[name] = service
+	c.services[name] = localService{service, service.operation()}
 }
 
 func serviceListeners(listen string, listens []string) []string {
@@ -116,13 +140,19 @@ func (c *coreModule) Reset() {
 
 func (c *coreModule) Config(Map) error {
 	triggers.shutdown()
-	c.methods = make(map[string]Method)
-	c.services = make(map[string]Service)
+	c.clear()
+	return nil
+}
+
+func (c *coreModule) clear() {
+	c.methods = make(map[string]*operation)
+	c.services = make(map[string]localService)
 	c.libraries = make(map[string]Library)
 	c.triggerMethods = nil
 	c.triggers = make(map[string][]Trigger)
-	return nil
 }
+
+func (c *coreModule) Setup(*Context) error { c.setupTriggers(); return nil }
 
 // firstMap returns the optional Map argument, or nil.
 func firstMap(values []Map) Map {
@@ -131,84 +161,43 @@ func firstMap(values []Map) Map {
 	}
 	return nil
 }
-func (c *coreModule) Setup(*Context) error { c.setupTriggers(); return nil }
 
 // Invoke calls a local Method or Service, falling back to BUS Request if absent.
 func (rt *process) Invoke(meta *Context, name string, value Map) (Map, Res) {
-	if _, ok := core.methods[name]; !ok {
-		if _, ok := core.services[name]; !ok {
-			return requestBus(meta, name, value)
-		}
+	if op, ok := core.methods[name]; ok {
+		return op.invoke(meta, name, value)
 	}
-	return rt.invoke(meta, name, value, false)
+	if service, ok := core.services[name]; ok {
+		return service.op.invoke(meta, name, value)
+	}
+	return requestBus(meta, name, value)
 }
 
 // Execute calls a local Method only.
 func (rt *process) Execute(meta *Context, name string, value Map) (Map, Res) {
-	return rt.invoke(meta, name, value, true)
+	if op, ok := core.methods[name]; ok {
+		return op.invoke(meta, name, value)
+	}
+	return nil, ResultOf(1, "method not found: "+name)
 }
 
 // Invoke calls a Method or Service registered in the process.
 func Invoke(name string, values ...Map) (Map, Res) {
-	value := firstMap(values)
-	return proc().Invoke(nil, name, value)
+	return proc().Invoke(nil, name, firstMap(values))
 }
 
 // Execute calls a Method registered in the process.
 func Execute(name string, values ...Map) (Map, Res) {
-	value := firstMap(values)
-	return proc().Execute(nil, name, value)
+	return proc().Execute(nil, name, firstMap(values))
 }
 
-func invokeRuntime(meta *Context, name string, value Map, methodOnly bool) (Map, Res) {
-	rt := proc()
-	if methodOnly {
-		return rt.invoke(meta, name, value, true)
-	}
-	return rt.Invoke(meta, name, value)
-}
-
-func (rt *process) invoke(meta *Context, name string, value Map, methodOnly bool, overrides ...Map) (Map, Res) {
+// invoke runs the operation in meta's request, or in a new one. Overrides
+// replace individual Settings for this call.
+func (op *operation) invoke(meta *Context, name string, value Map, overrides ...Map) (Map, Res) {
 	if meta == nil {
 		meta = NewContext(context.Background())
 	}
-	if rt == nil || core == nil {
-		return nil, ResultOf(1, "runtime is not ready")
-	}
-	if method, ok := core.methods[name]; ok {
-		return rt.invokeDefinition(meta, name, value, method, method, overrides...)
-	}
-	if methodOnly {
-		return nil, ResultOf(1, "method not found: "+name)
-	}
-	if service, ok := core.services[name]; ok {
-		return rt.invokeDefinition(meta, name, value, service.method(), service, overrides...)
-	}
-	return nil, ResultOf(1, "operation not found: "+name)
-}
-
-// invokeLocalService bypasses Method lookup and BUS routing, including when a
-// Method and Service share the same registration name.
-func (rt *process) invokeLocalService(meta *Context, name string, value Map) (Map, Res, bool) {
-	service, ok := core.services[name]
-	if !ok {
-		return nil, ErrorResult(fmt.Errorf("%w: %s", ErrBusNoService, name)), false
-	}
-	if meta == nil {
-		meta = NewContext(context.Background())
-	}
-	data, result := rt.invokeDefinition(meta, name, value, service.method(), service)
-	return data, result, true
-}
-
-// method is the Service as the Method that invocation runs.
-func (s Service) method() Method {
-	return Method{Name: s.Name, Desc: s.Desc, Nullable: s.Nullable, Args: s.Args,
-		Data: s.Data, Action: s.Action, Settings: s.Settings}
-}
-
-func (rt *process) invokeDefinition(meta *Context, name string, value Map, action Method, registration any, overrides ...Map) (Map, Res) {
-	settings := config.Clone(action.Settings)
+	settings := config.Clone(op.settings)
 	for _, overlay := range overrides {
 		if overlay == nil {
 			continue
@@ -221,17 +210,19 @@ func (rt *process) invokeDefinition(meta *Context, name string, value Map, actio
 		}
 	}
 
-	ctx := meta.call(name, registration, settings, value, value.Clone())
-	if len(action.Args) > 0 {
-		args, result := rt.Mapping(action.Args, value)
+	ctx := meta.call(name, op.registration, settings, value, nil)
+	if op.args == nil {
+		ctx.Args = value.Clone()
+	} else {
+		args, result := applyMapping(op.args, value)
 		if result != nil && result.Fail() {
 			return nil, result
 		}
 		ctx.Args = args
 	}
-	data, result := invokeAction(action.Action, ctx)
-	if len(action.Data) > 0 && (result == nil || !result.Fail()) && data != nil {
-		mapped, mappingResult := rt.Mapping(action.Data, data)
+	data, result := invokeAction(op.action, ctx)
+	if op.data != nil && (result == nil || !result.Fail()) && data != nil {
+		mapped, mappingResult := applyMapping(op.data, data)
 		if mappingResult != nil && mappingResult.Fail() {
 			return nil, mappingResult
 		}

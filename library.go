@@ -62,7 +62,7 @@ func (c *coreModule) registerLibrary(name string, definition Library) {
 		method.Args = method.Args.Clone()
 		method.Data = method.Data.Clone()
 		methods[methodName] = method
-		c.methods[joinLibraryName(name, methodName)] = method
+		c.methods[joinLibraryName(name, methodName)] = method.operation()
 	}
 	definition.Methods = methods
 	c.libraries[name] = definition
@@ -101,14 +101,13 @@ func (l *LibraryInvoker) Invoke(name string, values ...Map) Map {
 		l.meta = NewContext(context.Background())
 	}
 	fullName := joinLibraryName(l.name, normalizeLibraryName(name))
-	value := firstMap(values)
 	var data Map
-	if _, exists := core.methods[fullName]; !exists {
-		l.result = ResultOf(1, "library method not found: "+fullName)
-	} else {
+	if op, ok := core.methods[fullName]; ok {
 		var result Res
-		data, result = proc().invoke(l.meta, fullName, value, true, l.settings)
+		data, result = op.invoke(l.meta, fullName, firstMap(values), l.settings)
 		l.result = defaultRes(result)
+	} else {
+		l.result = ResultOf(1, "library method not found: "+fullName)
 	}
 	l.meta.Result(l.result)
 	return data

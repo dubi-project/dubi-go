@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -86,10 +87,10 @@ func (s *Service) Reset() {
 func (s *Service) Configure(section base.Map) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if value := strings.TrimSpace(fmt.Sprint(firstValue(section, "secret", "key"))); value != "" && value != "<nil>" {
+	if value := firstText(section, "secret", "key"); value != "" {
 		s.secret = []byte(value)
 	}
-	if value := strings.TrimSpace(fmt.Sprint(firstValue(section, "cookie", "cookie_name"))); value != "" && value != "<nil>" {
+	if value := firstText(section, "cookie", "cookie_name"); value != "" {
 		s.cookie = value
 	}
 	if value, exists := config.First(section, "ttl", "expire", "expires"); exists {
@@ -129,8 +130,7 @@ func (s *Service) TTL() time.Duration {
 // Issue signs value, filling a missing ID, Begin and Expires.
 func (s *Service) Issue(value Token) (string, Token, error) {
 	s.mu.RLock()
-	secret := append([]byte(nil), s.secret...)
-	ttl := s.ttl
+	secret, ttl := s.secret, s.ttl // the secret is replaced, never changed in place
 	s.mu.RUnlock()
 	if len(secret) == 0 {
 		return "", Token{}, ErrUnavailable
@@ -159,7 +159,7 @@ func (s *Service) Issue(value Token) (string, Token, error) {
 // Verify checks the signature, the validity interval and revocation.
 func (s *Service) Verify(value string) (Token, error) {
 	s.mu.RLock()
-	secret := append([]byte(nil), s.secret...)
+	secret := s.secret
 	s.mu.RUnlock()
 	if len(secret) == 0 {
 		return Token{}, ErrUnavailable
@@ -209,26 +209,17 @@ func (s *Service) Revoke(id string, expires ...int64) error {
 	if s.revoked == nil {
 		s.revoked = make(map[string]int64)
 	}
-	s.cleanLocked(now)
+	// Expired entries are dropped here, so verifying never scans the table.
+	maps.DeleteFunc(s.revoked, func(_ string, expires int64) bool { return expires <= now })
 	s.revoked[id] = until
 	s.mu.Unlock()
 	return nil
 }
 
 func (s *Service) isRevoked(id string, now int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cleanLocked(now)
-	expires, ok := s.revoked[id]
-	return ok && expires > now
-}
-
-func (s *Service) cleanLocked(now int64) {
-	for id, expires := range s.revoked {
-		if expires <= now {
-			delete(s.revoked, id)
-		}
-	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revoked[id] > now
 }
 
 // NewID returns a random Token ID.
@@ -254,7 +245,10 @@ func newSecret() []byte {
 	return secret
 }
 
-func firstValue(section base.Map, names ...string) any {
+func firstText(section base.Map, names ...string) string {
 	value, _ := config.First(section, names...)
-	return value
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(value))
 }

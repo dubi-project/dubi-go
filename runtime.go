@@ -87,7 +87,7 @@ func resetProcess(rt *process) {
 	if transition != "" {
 		panic(fmt.Sprintf("dubi: reset called while %s is running", transition))
 	}
-	if state == stateStarted || state == stateOpen || state == stateSetup || state == stateStopped {
+	if state != stateNew && state != stateClosed {
 		_ = rt.shutdown(context.Background())
 	}
 	// shutdown only closes modules. Clear the process wait state as well so a
@@ -270,17 +270,13 @@ func Launch(profile ...string) error { return proc().Run(profile...) }
 // one per process and it is never exposed: the package-level functions are
 // the API.
 func proc() *process {
-	theProcessMu.Lock()
-	defer theProcessMu.Unlock()
-	if theProcess == nil {
-		theProcess = newProcess()
-	}
+	theProcessOnce.Do(func() { theProcess = newProcess() })
 	return theProcess
 }
 
 var (
-	theProcessMu sync.Mutex
-	theProcess   *process
+	theProcessOnce sync.Once
+	theProcess     *process
 )
 
 func (rt *process) Entries() []Entry {
@@ -360,7 +356,7 @@ func (rt *process) Setup(ctx context.Context) error {
 		if res.Fail() {
 			return fmt.Errorf("dubi: connect: %w", res)
 		}
-		remote, found, err := conn.remoteConfig(ctx, projectName, profileName)
+		remote, found, err := remoteConfig(ctx, conn, projectName, profileName)
 		if err != nil {
 			return err
 		}
