@@ -2,9 +2,11 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -76,24 +78,12 @@ type WriterStatistics struct {
 
 // NewWriter starts a batching Writer for the Logbase.
 func (l *Logbase) NewWriter(o WriterOptions) (*Writer, error) {
-	if o.BatchRecords == 0 {
-		o.BatchRecords = 128
-	}
-	if o.BatchBytes == 0 {
-		o.BatchBytes = 256 << 10
-	}
-	if o.FlushInterval == 0 {
-		o.FlushInterval = 5 * time.Millisecond
-	}
-	if o.PendingRecords == 0 {
-		o.PendingRecords = 4096
-	}
-	if o.PendingBytes == 0 {
-		o.PendingBytes = 8 << 20
-	}
-	if o.BatchTimeout == 0 {
-		o.BatchTimeout = 45 * time.Second
-	}
+	o.BatchRecords = cmp.Or(o.BatchRecords, 128)
+	o.BatchBytes = cmp.Or(o.BatchBytes, 256<<10)
+	o.FlushInterval = cmp.Or(o.FlushInterval, 5*time.Millisecond)
+	o.PendingRecords = cmp.Or(o.PendingRecords, 4096)
+	o.PendingBytes = cmp.Or(o.PendingBytes, 8<<20)
+	o.BatchTimeout = cmp.Or(o.BatchTimeout, 45*time.Second)
 	if o.BatchRecords < 1 || o.BatchRecords > MaxLogRecords || o.BatchBytes < 2 || o.BatchBytes > MaxLogBytes ||
 		o.FlushInterval < 0 || o.FlushInterval > time.Second ||
 		o.PendingRecords < o.BatchRecords || o.PendingRecords > 65536 ||
@@ -185,10 +175,8 @@ func (w *Writer) take() []*Receipt {
 		size += next
 		n++
 	}
-	batch := append([]*Receipt(nil), w.queue[:n]...)
-	copy(w.queue, w.queue[n:])
-	clear(w.queue[len(w.queue)-n:])
-	w.queue = w.queue[:len(w.queue)-n]
+	batch := slices.Clone(w.queue[:n])
+	w.queue = slices.Delete(w.queue, 0, n)
 	return batch
 }
 

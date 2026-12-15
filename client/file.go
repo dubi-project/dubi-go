@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 const filePath = "/v1/file"
@@ -137,15 +139,11 @@ func (b *Bucket) Put(ctx context.Context, file string, body io.Reader, opts ...O
 		}
 		header.Set("Dubi-Options", base64.RawURLEncoding.EncodeToString(data))
 	}
-	contentType := o.contentType
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
 	var payload any = body
 	if body == nil {
 		payload = []byte{}
 	}
-	r := Request{Method: "PUT", Path: b.path("/object"), Query: url.Values{"file": {file}}, Header: header, Body: payload, ContentType: contentType, RequestID: o.requestID}
+	r := Request{Method: "PUT", Path: b.path("/object"), Query: url.Values{"file": {file}}, Header: header, Body: payload, ContentType: cmp.Or(o.contentType, "application/octet-stream"), RequestID: o.requestID}
 	result, err := writeCall(ctx, b.c, r, same[FileWrite])
 	return result, conditionFailure(err, o)
 }
@@ -317,20 +315,11 @@ func fileQuery(file string, o options) url.Values {
 	return q
 }
 
-func splitContentType(value string) (string, string) {
-	mimetype, charset := value, ""
-	for i := 0; i < len(value); i++ {
-		if value[i] == ';' {
-			mimetype = value[:i]
-			params := value[i+1:]
-			for len(params) > 0 && params[0] == ' ' {
-				params = params[1:]
-			}
-			if len(params) > 8 && params[:8] == "charset=" {
-				charset = params[8:]
-			}
-			break
-		}
+func splitContentType(value string) (mimetype, charset string) {
+	mimetype, params, _ := strings.Cut(value, ";")
+	charset, ok := strings.CutPrefix(strings.TrimLeft(params, " "), "charset=")
+	if !ok {
+		charset = ""
 	}
 	return mimetype, charset
 }
