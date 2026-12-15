@@ -2,6 +2,8 @@ package web
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -38,6 +40,24 @@ type ServerOptions struct {
 	// X-Forwarded-Proto. The default trusts only the local host, where a
 	// reverse proxy usually runs.
 	TrustedProxies []string
+}
+
+// portOverride reads --web-port, or DUBI_WEB_PORT without it. Either one
+// wins over web.port, so a process needs no configuration file for its port.
+func portOverride(args []string, getenv func(string) string) (int, bool, error) {
+	value, ok := config.Flag(args, "web-port")
+	if !ok {
+		value = getenv("DUBI_WEB_PORT")
+		ok = strings.TrimSpace(value) != ""
+	}
+	if !ok {
+		return 0, false, nil
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false, fmt.Errorf("web port from --web-port or DUBI_WEB_PORT must be 1-65535, not %q", value)
+	}
+	return port, true, nil
 }
 
 // DefaultPort is the listener port when the configuration names none.

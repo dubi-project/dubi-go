@@ -33,6 +33,8 @@ type fakeDubi struct {
 	tick uint64
 	// logs holds appended Log records by Logbase name.
 	logs map[string][]map[string]any
+	// configs holds JSON documents by Config key, for /v1/config/resolve.
+	configs map[string]string
 }
 
 type fakeEntry struct {
@@ -56,6 +58,18 @@ func (f *fakeDubi) connect(t *testing.T) *process {
 	rt.mu.Unlock()
 	t.Cleanup(Reset)
 	return rt
+}
+
+func mergeLayer(dst, src map[string]any) {
+	for key, value := range src {
+		if left, ok := dst[key].(map[string]any); ok {
+			if right, ok := value.(map[string]any); ok {
+				mergeLayer(left, right)
+				continue
+			}
+		}
+		dst[key] = value
+	}
 }
 
 func (f *fakeDubi) reply(w http.ResponseWriter, status int, body any) {
@@ -114,6 +128,27 @@ func (f *fakeDubi) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/me":
 		status, out = 200, map[string]string{"tenant_id": "tenant_fake"}
+	case r.URL.Path == "/v1/config/resolve":
+		merged, sources := map[string]any{}, []map[string]string{}
+		for i, key := 1, q.Get("key"); i <= len(key); i++ {
+			if i < len(key) && key[i] != '/' {
+				continue
+			}
+			if raw, ok := f.configs[key[:i]]; ok {
+				var layer map[string]any
+				if json.Unmarshal([]byte(raw), &layer) != nil {
+					f.fail(w, 400, "invalid_request")
+					return
+				}
+				mergeLayer(merged, layer)
+				sources = append(sources, map[string]string{"key": key[:i]})
+			}
+		}
+		if len(sources) == 0 {
+			f.fail(w, 404, "not_found")
+			return
+		}
+		status, out = 200, map[string]any{"key": q.Get("key"), "value": merged, "sources": sources}
 	case r.URL.Path == "/v1/cache/cachebases":
 		items := []map[string]string{}
 		for key, id := range f.cachebases {

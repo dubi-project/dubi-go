@@ -29,9 +29,14 @@ func Load() (Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	Override(config)
+	return config, nil
+}
+
+// Override applies DUBI_CONFIG_* variables and --config.* flags to config.
+func Override(config Map) {
 	Merge(config, loadEnvironment())
 	Merge(config, loadArguments())
-	return config, nil
 }
 
 func loadFile() (Map, error) {

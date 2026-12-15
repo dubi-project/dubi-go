@@ -932,3 +932,35 @@ func freePort(t *testing.T) int {
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port
 }
+
+func TestPortOverride(t *testing.T) {
+	env := func(value string) func(string) string {
+		return func(name string) string {
+			if name == "DUBI_WEB_PORT" {
+				return value
+			}
+			return ""
+		}
+	}
+	cases := []struct {
+		args []string
+		env  string
+		port int
+		ok   bool
+		err  bool
+	}{
+		{nil, "", 0, false, false},
+		{nil, " 9000 ", 9000, true, false},
+		{[]string{"--web-port", "9100"}, "9000", 9100, true, false},
+		{[]string{"--web-port=9200"}, "", 9200, true, false},
+		{nil, "abc", 0, false, true},
+		{[]string{"--web-port=0"}, "", 0, false, true},
+		{[]string{"--web-port=70000"}, "", 0, false, true},
+	}
+	for _, c := range cases {
+		port, ok, err := portOverride(c.args, env(c.env))
+		if port != c.port || ok != c.ok || (err != nil) != c.err {
+			t.Errorf("args %v env %q: got %d %v %v", c.args, c.env, port, ok, err)
+		}
+	}
+}

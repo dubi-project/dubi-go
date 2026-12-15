@@ -42,10 +42,12 @@ type process struct {
 	mu           sync.Mutex
 	identity     Identity
 	nodeSet      bool
-	profileSet   bool
+	profileSet   bool // by a flag, the environment or code; else a local file may
+	profileFixed bool // by a flag or the environment, which code cannot change
 	allEntries   []Entry
 	entries      []Entry
-	config       Map
+	config       Map // what modules get: localConfig under DUBI Config
+	localConfig  Map
 	configLoaded bool
 	bootstrap    Bootstrap
 	link         connectionState
@@ -65,8 +67,9 @@ func newProcess() *process {
 func (rt *process) init() {
 	rt.identity = defaultIdentity()
 	rt.nodeSet, rt.profileSet = rt.identity.Node != "", rt.identity.Profile != ""
+	rt.profileFixed = rt.profileSet
 	rt.bootstrap = defaultBootstrap()
-	rt.config, rt.configLoaded = Map{}, false
+	rt.config, rt.localConfig, rt.configLoaded = Map{}, nil, false
 	rt.allEntries, rt.entries = nil, nil
 	rt.state, rt.transition, rt.startupAt = stateNew, "", time.Time{}
 }
@@ -170,8 +173,7 @@ func (rt *process) Run(profile ...string) error {
 		return fmt.Errorf("dubi: run called while %s is running", transition)
 	}
 	if len(profile) == 1 {
-		rt.identity.Profile = strings.TrimSpace(profile[0])
-		rt.profileSet = true
+		rt.setProfile(profile[0])
 	}
 	// Publish the runtime before setup begins so a concurrent package-level
 	// Wait observes the in-progress startup instead of returning early.
@@ -344,17 +346,35 @@ func (rt *process) Setup(ctx context.Context) error {
 			return err
 		}
 	}
-	settings := config.Clone(rt.config)
-	profileName := rt.identity.Profile
+	if rt.localConfig == nil {
+		rt.localConfig = rt.config
+	}
+	settings := config.Clone(rt.localConfig)
+	projectName, profileName := rt.identity.Project, rt.identity.Profile
 	connecting := len(rt.bootstrap.Endpoints) > 0 || rt.bootstrap.Token != ""
 	rt.mu.Unlock()
 	// Fail fast: a configured but unusable connection must not start a
 	// process that silently runs without DUBI.
+	profileFound := false
 	if connecting {
-		if _, res := rt.connect(ctx); res.Fail() {
+		conn, res := rt.connect(ctx)
+		if res.Fail() {
 			return fmt.Errorf("dubi: connect: %w", res)
 		}
+		remote, found, err := conn.remoteConfig(ctx, projectName, profileName)
+		if err != nil {
+			return err
+		}
+		profileFound = found
+		identity := settings["dubi"] // loadConfig decided it and removed the Token
+		delete(settings, "dubi")
+		config.Merge(settings, remote)
+		config.Override(settings)
+		settings["dubi"] = identity
 	}
+	rt.mu.Lock()
+	rt.config = config.Clone(settings)
+	rt.mu.Unlock()
 	all := make([]Entry, 0)
 	profiles := make(map[string]Profile)
 	registered := globalRegistry.Entries()
@@ -367,24 +387,13 @@ func (rt *process) Setup(ctx context.Context) error {
 		}
 		all = append(all, entry)
 	}
-	configured, err := configuredProfiles(settings)
+	active, err := activeProfile(settings, profiles, profileName, profileFound)
 	if err != nil {
-		return fmt.Errorf("dubi: load profiles: %w", err)
-	}
-	for name, profile := range configured {
-		profiles[name] = profile
+		return err
 	}
 	rt.mu.Lock()
 	rt.allEntries = all
 	rt.mu.Unlock()
-	var active *Profile
-	if profileName != "" {
-		profile, err := resolveProfiles(profiles, profileName)
-		if err != nil {
-			return err
-		}
-		active = &profile
-	}
 	selected := make([]Entry, 0, len(all))
 	for _, entry := range all {
 		// Foundation resources are shared across all profiles.

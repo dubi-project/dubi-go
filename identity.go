@@ -38,9 +38,14 @@ func WithProject(project string) Option {
 }
 
 func WithProfile(profile string) Option {
-	return func(rt *process) {
-		rt.identity.Profile = strings.TrimSpace(profile)
-		rt.profileSet = true
+	return func(rt *process) { rt.setProfile(profile) }
+}
+
+// setProfile sets the Profile from code, the default for --profile and
+// DUBI_PROFILE.
+func (rt *process) setProfile(profile string) {
+	if !rt.profileFixed {
+		rt.identity.Profile, rt.profileSet = strings.TrimSpace(profile), true
 	}
 }
 

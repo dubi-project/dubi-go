@@ -34,10 +34,43 @@ Everything else is optional:
 | | Set by | Default | Used for |
 |---|---|---|---|
 | Project | `--project`, `DUBI_PROJECT`, `dubi.project` | `default` | the default Logbase and Cachebase, the default BUS group |
-| Profile | `dubi.Run("web")`, `--profile`, `DUBI_PROFILE` | all | which registrations load |
+| Profile | `--profile`, `DUBI_PROFILE`, else `dubi.Run("web")` | all | which registrations load |
 | Node | `--node`, `DUBI_NODE` | Profile + random suffix, e.g. `web-k3x9q2` (`node-…` without a Profile) | telling processes apart in log records and traces |
 
 The Project `default` uses the Tenant's built-in default Cachebase.
+
+### Configuration and Profiles
+
+A connected process reads its settings from DUBI Config at startup: the key
+`/{project}`, overlaid by `/{project}/{profile}`. Objects merge, lists and
+other values are replaced, and neither key has to exist.
+
+```yaml
+# /orders: every process of the Project
+auth:
+  secret: replace-with-a-stable-secret
+log:
+  level: info
+```
+
+```yaml
+# /orders/web: processes started with --profile web
+profile:
+  include: ["web:*"]
+  exclude: ["web:*:admin.*"]
+web:
+  port: 9000
+```
+
+Flags and environment variables win over DUBI Config, which wins over a local
+configuration file. Changes apply at the next start.
+
+Without a Profile a process loads every registration. With one, `profile` above
+selects them by `include` and `exclude`; without that section, the Profile
+registered in code under the name does (`dubi.Register("web", dubi.Profile{...})`).
+A Profile with a Config key but neither of the two loads everything, and a name
+found nowhere stops startup. A `profile` section in `/{project}` alone does not
+define a Profile.
 
 ## Capabilities on ctx
 

@@ -44,7 +44,7 @@ func TestConfigFileIdentityAndConnectionOverride(t *testing.T) {
 
 func TestConfigFileProvidesRuntimeProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dubi.json")
-	data := `{"dubi":{"profile":"web"},"profiles":{"web":{"include":["core:method:*"]}}}`
+	data := `{"dubi":{"profile":"web"},"profile":{"include":["core:method:*"]}}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}

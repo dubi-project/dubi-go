@@ -81,20 +81,25 @@ func (i *Module) Config(global Map) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.initMaps()
-	value, ok := global["web"]
-	if !ok {
-		return nil
+	if value, ok := global["web"]; ok {
+		section, ok := config.Section(value)
+		if !ok {
+			return fmt.Errorf("web config must be an object")
+		}
+		parsed, err := parseConfig(section)
+		if err != nil {
+			return err
+		}
+		i.enabled = i.enabled || parsed.Require || parsed.Static != ""
+		i.config = parsed
 	}
-	section, ok := config.Section(value)
-	if !ok {
-		return fmt.Errorf("web config must be an object")
-	}
-	config, err := parseConfig(section)
+	port, ok, err := portOverride(os.Args[1:], os.Getenv)
 	if err != nil {
 		return err
 	}
-	i.enabled = i.enabled || config.Require || config.Static != ""
-	i.config = config
+	if ok {
+		i.config.Port = port
+	}
 	return nil
 }
 

@@ -92,8 +92,9 @@ web:
   port: 8080
 ```
 
-`host` 是监听绑定地址，默认 `0.0.0.0`。也可以不写配置文件，用环境变量
-`DUBI_CONFIG_WEB_PORT=9000` 或命令行参数 `--config.web.port=9000` 指定。
+`host` 是监听绑定地址，默认 `0.0.0.0`。端口不必写配置文件，用命令行参数
+`--web-port 9000` 或环境变量 `DUBI_WEB_PORT=9000` 指定，它们优先于配置里的
+`web.port`（命令行参数优先于环境变量）。
 
 只有加载了 Web 注册项（Site、Router、Filter、Handler）、配置了 `static`
 或 `require: true` 的进程才会监听。不跑 Web 的节点用 Profile 排除这些注册项即可。
@@ -195,9 +196,12 @@ dubi.Register("public", dubi.Profile{Exclude: []string{"web:site:admin", "web:*:
 dubi.Register("admin", dubi.Profile{Include: []string{"web:site:admin", "web:*:admin.*"}})
 ```
 
+也可以不在代码里定义，写在配置中心的 `/{project}/{profile}` 里（`profile.include`、
+`profile.exclude`），配置优先于代码，见[主文档](../README.md#configuration-and-profiles)。
+
 ```bash
-./app --profile public --config.web.port=8080
-./app --profile admin --config.web.port=9000
+./app --profile public --web-port 8080
+./app --profile admin --web-port 9000
 ```
 
 ## 路由归属
