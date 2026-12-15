@@ -72,7 +72,7 @@ func New(o Options) (*Client, error) {
 	}
 	endpoints := make([]string, 0, len(o.Endpoints))
 	for _, value := range o.Endpoints {
-		for _, raw := range strings.Split(value, ",") {
+		for raw := range strings.SplitSeq(value, ",") {
 			if raw = strings.TrimSpace(raw); raw == "" {
 				continue
 			}

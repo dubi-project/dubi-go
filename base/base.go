@@ -2,6 +2,8 @@
 // packages. It deliberately has no runtime, protocol, or Engine logic.
 package base
 
+import "maps"
+
 // Any is kept as a named alias for documentation and compatibility with the
 // dynamic APIs used throughout dubi-go. It is exactly the language predeclared
 // any type.
@@ -35,8 +37,6 @@ func (m Map) Clone() Map {
 		return nil
 	}
 	copyOf := make(Map, len(m))
-	for key, value := range m {
-		copyOf[key] = value
-	}
+	maps.Copy(copyOf, m)
 	return copyOf
 }

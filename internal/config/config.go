@@ -238,8 +238,8 @@ func commandOption(name string) string {
 		if arg == "--"+name && i+1 < len(args) {
 			return args[i+1]
 		}
-		if strings.HasPrefix(arg, "--"+name+"=") {
-			return strings.TrimPrefix(arg, "--"+name+"=")
+		if value, ok := strings.CutPrefix(arg, "--"+name+"="); ok {
+			return value
 		}
 	}
 	return ""

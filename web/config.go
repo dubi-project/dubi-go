@@ -2,6 +2,8 @@ package web
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,13 +130,7 @@ func parseOptions(section Map, defaults ServerOptions) (ServerOptions, error) {
 					}
 					key = "trusted_proxies"
 				}
-				known := false
-				for _, candidate := range serverOptionNames {
-					if key == candidate {
-						known = true
-						break
-					}
-				}
+				known := slices.Contains(serverOptionNames, key)
 				if !known {
 					return ServerOptions{}, fmt.Errorf("web.%s: unknown field %q", name, key)
 				}
@@ -219,9 +215,7 @@ func mergeMap(base, overlay Map) Map {
 	if result == nil {
 		result = Map{}
 	}
-	for key, value := range overlay {
-		result[key] = value
-	}
+	maps.Copy(result, overlay)
 	return result
 }
 

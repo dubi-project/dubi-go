@@ -2,7 +2,9 @@ package dubi
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -211,11 +213,7 @@ func Register(nameOrSet any, values ...any) {
 	if len(values) == 0 {
 		if set, ok := nameOrSet.(RegistrationSet); ok {
 			entries := set.Registrations()
-			names := make([]string, 0, len(entries))
-			for name := range entries {
-				names = append(names, name)
-			}
-			sort.Strings(names)
+			names := slices.Sorted(maps.Keys(entries))
 			for _, name := range names {
 				registerValue(name, entries[name])
 			}

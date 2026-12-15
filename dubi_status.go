@@ -14,7 +14,6 @@ var (
 	resConnectInvalid = Result(1, "dubi.connect_invalid", "DUBI 连接设置无效：%v")
 	resDubiError      = Result(1, "dubi.error", "DUBI 请求失败：%v")
 	resOutcomeUnknown = Result(1, "dubi.outcome_unknown", "DUBI 写入结果未知，请用同一请求重发")
-	resNothingToSend  = Result(1, "dubi.nothing_to_resend", "没有需要重发的写入")
 )
 
 var dubiStatuses = map[string]Res{}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html/template"
+	"maps"
 	"path"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -33,15 +34,9 @@ type renderer struct {
 func (e *engine) render(body Body) (string, error) {
 	p := &renderer{engine: e, body: body}
 	p.functions = template.FuncMap{}
-	for name, action := range e.helpers {
-		p.functions[name] = action
-	}
-	for name, action := range body.Helpers {
-		p.functions[name] = action
-	}
-	for name, action := range p.builtins() {
-		p.functions[name] = action
-	}
+	maps.Copy(p.functions, e.helpers)
+	maps.Copy(p.functions, body.Helpers)
+	maps.Copy(p.functions, p.builtins())
 	if err := validateFunctions(p.functions); err != nil {
 		return "", err
 	}
@@ -76,9 +71,7 @@ func (p *renderer) execute(file source, model any) (string, error) {
 	p.frames = append(p.frames, file.name)
 	defer func() { p.frames = p.frames[:len(p.frames)-1] }()
 	data := Map{}
-	for key, value := range p.body.Data {
-		data[key] = value
-	}
+	maps.Copy(data, p.body.Data)
 	if _, ok := data["settings"]; !ok {
 		data["settings"] = p.engine.config.Settings.Clone()
 	}

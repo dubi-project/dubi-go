@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -17,7 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -199,9 +200,7 @@ func (i *Module) Configured() (Config, map[string]Site) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	sites := make(map[string]Site, len(i.sites))
-	for name, site := range i.sites {
-		sites[name] = site
-	}
+	maps.Copy(sites, i.sites)
 	return i.config.Clone(), sites
 }
 
@@ -314,7 +313,7 @@ func (s *serverState) resolveClientIP(request *stdhttp.Request) string {
 		return peer
 	}
 	var chain []string
-	for _, value := range strings.Split(request.Header.Get("X-Forwarded-For"), ",") {
+	for value := range strings.SplitSeq(request.Header.Get("X-Forwarded-For"), ",") {
 		if value = strings.TrimSpace(value); value != "" {
 			chain = append(chain, requestPeerIP(value))
 		}
@@ -322,9 +321,9 @@ func (s *serverState) resolveClientIP(request *stdhttp.Request) string {
 	if real := strings.TrimSpace(request.Header.Get("X-Real-IP")); real != "" {
 		chain = append(chain, requestPeerIP(real))
 	}
-	for index := len(chain) - 1; index >= 0; index-- {
-		if !s.isTrustedProxy(chain[index]) {
-			return chain[index]
+	for _, address := range slices.Backward(chain) {
+		if !s.isTrustedProxy(address) {
+			return address
 		}
 	}
 	if len(chain) > 0 {
@@ -415,23 +414,18 @@ func (s *serverState) register(routers map[string]Router, filters map[string]Fil
 						ctx.Query = resetMap(ctx.Query)
 						queryValuesInto(ctx.Query, request)
 						values := assignMap(ctx.Input, ctx.Params)
-						for key, value := range ctx.Query {
-							values[key] = value
-						}
+						maps.Copy(values, ctx.Query)
 						form, files, err := requestFormValues(request, ctx.Form)
 						if err != nil {
 							ctx.Failed(dubi.ErrorResult(err))
-							var tooLarge *stdhttp.MaxBytesError
-							if errors.As(err, &tooLarge) {
+							if _, ok := errors.AsType[*stdhttp.MaxBytesError](err); ok {
 								ctx.Code = stdhttp.StatusRequestEntityTooLarge
 							}
 							return
 						}
 						ctx.Form = form
 						ctx.Files = assignFiles(ctx.Files, files)
-						for key, value := range form {
-							values[key] = value
-						}
+						maps.Copy(values, form)
 						ctx.Input = values
 						if !authorizeRouter(ctx, handler) {
 							return
@@ -534,12 +528,7 @@ func (h *routeHandler) ServeContext(ctx *Context, writer stdhttp.ResponseWriter,
 // name, so using the same order here keeps Filter and Handler chains
 // reproducible across processes.
 func sortedKeys[T any](values map[string]T) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(values))
 }
 
 // compilePipelines moves the stable part of request dispatch out of the hot
@@ -751,9 +740,7 @@ func assignFiles(target, source map[string][]*multipart.FileHeader) map[string][
 		target = make(map[string][]*multipart.FileHeader)
 	}
 	clear(target)
-	for key, values := range source {
-		target[key] = values
-	}
+	maps.Copy(target, source)
 	return target
 }
 

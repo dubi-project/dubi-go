@@ -2,7 +2,8 @@ package dubi
 
 import (
 	"context"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -68,11 +69,7 @@ func (c *coreModule) setupTriggers() {
 		delete(c.methods, name)
 	}
 	c.triggerMethods = nil
-	names := make([]string, 0, len(c.triggers))
-	for name := range c.triggers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(c.triggers))
 	methods := make(map[string][]string, len(names))
 	for _, name := range names {
 		for _, definition := range c.triggers[name] {

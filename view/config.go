@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -60,9 +61,7 @@ func parseConfig(global Map) (Config, error) {
 			if !ok {
 				return config, fmt.Errorf("view: %s must be an object", key)
 			}
-			for name, value := range settings.Clone() {
-				config.Settings[name] = value
-			}
+			maps.Copy(config.Settings, settings.Clone())
 		}
 	}
 	return config, nil

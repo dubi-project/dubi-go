@@ -3,6 +3,7 @@ package dubi
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -301,11 +302,9 @@ func (rt *process) beginLifecycle(action string, expected ...lifecycle) error {
 	if rt.transition != "" {
 		return fmt.Errorf("dubi: %s called while %s is running", action, rt.transition)
 	}
-	for _, state := range expected {
-		if rt.state == state {
-			rt.transition = action
-			return nil
-		}
+	if slices.Contains(expected, rt.state) {
+		rt.transition = action
+		return nil
 	}
 	return fmt.Errorf("dubi: %s called in state %s", action, rt.state)
 }
@@ -531,9 +530,9 @@ func forward(ctx context.Context, modules []Module, verb string, step, undo modu
 // failure.
 func backward(ctx context.Context, modules []Module, verb string, step moduleStep) error {
 	var first error
-	for i := len(modules) - 1; i >= 0; i-- {
-		if err := step(modules[i], moduleContext(ctx, modules[i])); err != nil && first == nil {
-			first = fmt.Errorf("dubi: %s %q: %w", verb, moduleName(modules[i]), err)
+	for _, module := range slices.Backward(modules) {
+		if err := step(module, moduleContext(ctx, module)); err != nil && first == nil {
+			first = fmt.Errorf("dubi: %s %q: %w", verb, moduleName(module), err)
 		}
 	}
 	return first

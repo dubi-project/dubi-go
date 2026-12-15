@@ -194,8 +194,8 @@ func splitURLValues(values ...Map) (options, params, query Map) {
 		case strings.HasPrefix(key, "{") && strings.HasSuffix(key, "}"):
 			params[strings.TrimSuffix(strings.TrimPrefix(key, "{"), "}")] = value
 		default:
-			if strings.HasPrefix(key, "_") {
-				params[strings.TrimPrefix(key, "_")] = value
+			if name, ok := strings.CutPrefix(key, "_"); ok {
+				params[name] = value
 			} else {
 				query[key] = value
 			}

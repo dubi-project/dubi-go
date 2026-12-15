@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -63,10 +64,6 @@ func (e *engine) load(file source, functions template.FuncMap, signature string)
 }
 
 func functionSignature(functions template.FuncMap) string {
-	names := make([]string, 0, len(functions))
-	for name := range functions {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(functions))
 	return strings.Join(names, "\x00")
 }

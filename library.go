@@ -2,7 +2,8 @@ package dubi
 
 import (
 	"context"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -50,11 +51,7 @@ func (c *coreModule) registerLibrary(name string, definition Library) {
 	}
 	definition.Settings = config.Clone(definition.Settings)
 	methods := make(Methods, len(definition.Methods))
-	names := make([]string, 0, len(definition.Methods))
-	for key := range definition.Methods {
-		names = append(names, key)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(definition.Methods))
 	for _, key := range names {
 		methodName := normalizeLibraryName(key)
 		if methodName == "" {

@@ -155,7 +155,7 @@ func (l *Logbase) ObserveBacklog(ctx context.Context, withAge bool) (out LogBack
 		}
 	}()
 	changed := &Error{Code: CodeUnavailable, Message: "backlog observation changed"}
-	for pages := 0; pages < 2048; pages++ {
+	for range 2048 {
 		page, err := l.Backlog(ctx, cursor, withAge)
 		if err != nil {
 			return out, err

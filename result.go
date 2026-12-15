@@ -126,8 +126,7 @@ func ErrorResult(err error) base.Res {
 	if err == nil {
 		return OK
 	}
-	var res base.Res
-	if errors.As(err, &res) {
+	if res, ok := errors.AsType[base.Res](err); ok {
 		return res
 	}
 	return ResultOf(1, err.Error())

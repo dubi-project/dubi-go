@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -160,11 +161,7 @@ func (b *memoryBus) submit(meta *Context, mode, name string, value Map) error {
 		for _, service := range services {
 			groups[service.Group] = append(groups[service.Group], service)
 		}
-		names := make([]string, 0, len(groups))
-		for group := range groups {
-			names = append(names, group)
-		}
-		sort.Strings(names)
+		names := slices.Sorted(maps.Keys(groups))
 		for _, group := range names {
 			// A length prefix prevents ambiguous name/group cursor keys.
 			key := fmt.Sprintf("%s:%d:%s%s", mode, len(name), name, group)

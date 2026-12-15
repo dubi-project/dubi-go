@@ -67,8 +67,8 @@ func Flag(args []string, name string) (string, bool) {
 			value, found = args[i+1], true
 			i++
 		}
-		if strings.HasPrefix(arg, prefix+"=") {
-			value, found = strings.TrimPrefix(arg, prefix+"="), true
+		if rest, ok := strings.CutPrefix(arg, prefix+"="); ok {
+			value, found = rest, true
 		}
 	}
 	return value, found
@@ -78,7 +78,7 @@ func Flag(args []string, name string) (string, bool) {
 func SplitList(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
-		for _, endpoint := range strings.Split(value, ",") {
+		for endpoint := range strings.SplitSeq(value, ",") {
 			if endpoint = strings.TrimSpace(endpoint); endpoint != "" {
 				result = append(result, endpoint)
 			}

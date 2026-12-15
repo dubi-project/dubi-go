@@ -344,7 +344,7 @@ func (ctx *Context) shouldCompress() bool {
 		return false
 	}
 	gzipQuality, wildcardQuality := -1.0, -1.0
-	for _, item := range strings.Split(strings.ToLower(ctx.HTTP.Request.Header.Get("Accept-Encoding")), ",") {
+	for item := range strings.SplitSeq(strings.ToLower(ctx.HTTP.Request.Header.Get("Accept-Encoding")), ",") {
 		parts := strings.Split(strings.TrimSpace(item), ";")
 		if len(parts) == 0 {
 			continue
@@ -378,7 +378,7 @@ func fileETag(info os.FileInfo) string {
 }
 
 func etagMatches(header, etag string) bool {
-	for _, value := range strings.Split(header, ",") {
+	for value := range strings.SplitSeq(header, ",") {
 		value = strings.TrimSpace(value)
 		if value == "*" || value == etag || strings.TrimPrefix(value, "W/") == etag {
 			return true

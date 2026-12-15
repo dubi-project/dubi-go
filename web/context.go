@@ -3,12 +3,14 @@ package web
 import (
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net"
 	stdhttp "net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,8 +167,8 @@ func (ctx *Context) IP() string {
 		ctx.HTTP.Request.RemoteAddr,
 	} {
 		addresses := strings.Split(value, ",")
-		for index := len(addresses) - 1; index >= 0; index-- {
-			if address := strings.TrimSpace(addresses[index]); address != "" {
+		for _, address := range slices.Backward(addresses) {
+			if address = strings.TrimSpace(address); address != "" {
 				return requestPeerIP(address)
 			}
 		}
@@ -464,9 +466,7 @@ func resetMap(value Map) Map {
 
 func assignMap(target, source Map) Map {
 	target = resetMap(target)
-	for key, value := range source {
-		target[key] = value
-	}
+	maps.Copy(target, source)
 	return target
 }
 

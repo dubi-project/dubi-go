@@ -3,8 +3,9 @@ package view
 import (
 	"fmt"
 	"html/template"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"sync"
 
 	dubi "github.com/dubi-project/dubi-go"
@@ -55,11 +56,7 @@ func (m *Module) Setup(*dubi.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	functions := template.FuncMap{}
-	names := make([]string, 0, len(m.helpers))
-	for name := range m.helpers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(m.helpers))
 	for _, name := range names {
 		helper := m.helpers[name]
 		for _, key := range append([]string{name}, helper.Alias...) {

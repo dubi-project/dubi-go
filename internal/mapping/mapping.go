@@ -6,9 +6,10 @@ package mapping
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -67,7 +68,7 @@ func newError(custom any, code int, message string) *Error {
 
 // Compile turns a definition into a reusable Plan.
 func Compile(config base.Vars) *Plan {
-	keys := mappingKeys(config)
+	keys := slices.Sorted(maps.Keys(config))
 	plan := &Plan{fields: make([]field, 0, len(keys))}
 	for _, key := range keys {
 		definition := config[key]
@@ -315,15 +316,6 @@ func resolveMappingDefault(value any) any {
 	return raw.Call(nil)[0].Interface()
 }
 
-func mappingKeys(config base.Vars) []string {
-	keys := make([]string, 0, len(config))
-	for key := range config {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func IsEmpty(value any) bool {
 	if isNilMappingValue(value) {
 		return true
@@ -424,8 +416,8 @@ func mappingArrayElementType(typeName string) (string, bool) {
 	if typeName == "array" {
 		return "any", true
 	}
-	if strings.HasPrefix(typeName, "[]") {
-		return strings.TrimPrefix(typeName, "[]"), true
+	if element, ok := strings.CutPrefix(typeName, "[]"); ok {
+		return element, true
 	}
 	if strings.HasPrefix(typeName, "[") && strings.HasSuffix(typeName, "]") {
 		return strings.TrimSuffix(strings.TrimPrefix(typeName, "["), "]"), true

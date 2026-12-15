@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -167,17 +168,13 @@ func mergeRouter(target *Router, override Router) {
 		if target.Settings == nil {
 			target.Settings = Map{}
 		}
-		for key, value := range override.Settings {
-			target.Settings[key] = value
-		}
+		maps.Copy(target.Settings, override.Settings)
 	}
 	if override.Loading != nil {
 		if target.Loading == nil {
 			target.Loading = Loading{}
 		}
-		for key, value := range override.Loading {
-			target.Loading[key] = value
-		}
+		maps.Copy(target.Loading, override.Loading)
 	}
 	target.Nullable = override.Nullable
 	if override.Action != nil {
@@ -211,9 +208,7 @@ func cloneLoading(values Loading) Loading {
 		return nil
 	}
 	copyOf := make(Loading, len(values))
-	for key, value := range values {
-		copyOf[key] = value
-	}
+	maps.Copy(copyOf, values)
 	return copyOf
 }
 

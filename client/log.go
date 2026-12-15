@@ -123,8 +123,7 @@ func (l *Logbase) Append(ctx context.Context, records []any, opts ...Option) (Ap
 		}
 		return w, nil
 	})
-	var failure *Error
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*Error](err); ok {
 		var partial struct {
 			Result AppendResult `json:"append_result"`
 		}

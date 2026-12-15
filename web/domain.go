@@ -2,8 +2,9 @@ package web
 
 import (
 	"fmt"
+	"maps"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -36,11 +37,7 @@ func compileSiteHosts(sites map[string]Site) (siteHosts, error) {
 		hosts.labels[label] = site
 		return nil
 	}
-	names := make([]string, 0, len(sites))
-	for name := range sites {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(sites))
 	for _, name := range names {
 		site := sites[name]
 		if err := add(name, name); err != nil {

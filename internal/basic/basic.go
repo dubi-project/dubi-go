@@ -5,6 +5,7 @@ package basic
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -51,9 +52,7 @@ func (r *Registry) Reset() {
 	r.patterns = make(map[string][]*regexp.Regexp)
 	catalog.RLock()
 	defer catalog.RUnlock()
-	for name, code := range catalog.statuses {
-		r.statuses[name] = code
-	}
+	maps.Copy(r.statuses, catalog.statuses)
 	for name, text := range catalog.texts {
 		r.setDefaultText(name, text)
 	}
@@ -202,7 +201,7 @@ func (r *Registry) Languages() map[string]Language {
 // Accept-Language header.
 func (r *Registry) DetectLanguage(header string, fallback ...string) string {
 	if strings.TrimSpace(header) != "" {
-		for _, part := range strings.Split(header, ",") {
+		for part := range strings.SplitSeq(header, ",") {
 			part = strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
 			if part == "" {
 				continue
