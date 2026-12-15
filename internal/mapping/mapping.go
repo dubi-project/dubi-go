@@ -41,9 +41,10 @@ type Plan struct {
 }
 
 type field struct {
-	name       string
-	definition base.Var
-	children   *Plan
+	base.Var
+	name     string
+	required bool  // a nil or empty value is an error
+	children *Plan // nil without Children
 }
 
 // Apply maps data into out (a new Map when nil).
@@ -54,27 +55,14 @@ func (p *Plan) Apply(env Env, data, out base.Map) (base.Map, *Error) {
 	return p.apply(env, data, out, "")
 }
 
-func missing(definition base.Var, path string) *Error {
-	custom := definition.Empty
-	if custom == nil {
-		custom = definition.Error
-	}
-	return newError(custom, 400, "missing argument: "+path)
-}
-
-func newError(custom any, code int, message string) *Error {
-	return &Error{Custom: custom, Code: code, Message: message}
-}
-
 // Compile turns a definition into a reusable Plan.
 func Compile(config base.Vars) *Plan {
-	keys := slices.Sorted(maps.Keys(config))
-	plan := &Plan{fields: make([]field, 0, len(keys))}
-	for _, key := range keys {
-		definition := config[key]
-		field := field{name: key, definition: definition}
-		if len(definition.Children) > 0 {
-			field.children = Compile(definition.Children)
+	plan := &Plan{fields: make([]field, 0, len(config))}
+	for _, name := range slices.Sorted(maps.Keys(config)) {
+		field := field{Var: config[name], name: name}
+		field.required = field.Required && !field.Nullable
+		if len(field.Children) > 0 {
+			field.children = Compile(field.Children)
 		}
 		plan.fields = append(plan.fields, field)
 	}
@@ -82,105 +70,117 @@ func Compile(config base.Vars) *Plan {
 }
 
 func (p *Plan) apply(env Env, data base.Map, out base.Map, prefix string) (base.Map, *Error) {
-	if data == nil {
-		data = base.Map{}
-	}
-	for _, field := range p.fields {
-		key := field.name
-		definition := field.definition
-		path := mappingPath(prefix, key)
-		if prefix == "" && strings.TrimSpace(definition.Name) != "" {
-			path = strings.TrimSpace(definition.Name)
-		}
-		value, found := lookupValue(data, key, definition.Alias)
-		if !found {
-			if definition.Default != nil {
-				value, found = resolveMappingDefault(definition.Default), true
-			} else if definition.Required && !definition.Nullable {
-				return out, missing(definition, path)
-			} else if definition.Nullable {
-				continue
-			} else {
-				continue
+	for index := range p.fields {
+		field := &p.fields[index]
+		value, found := lookupValue(data, field.name, field.Alias)
+		if !found && field.Default == nil {
+			if field.required {
+				return out, field.missing(prefix)
 			}
-		}
-		if definition.Default != nil && IsEmpty(value) {
-			value = resolveMappingDefault(definition.Default)
-		}
-		if definition.Required && !definition.Nullable && definition.Default == nil && IsEmpty(value) {
-			return out, missing(definition, path)
-		}
-		if value == nil && definition.Nullable {
-			out[key] = nil
 			continue
 		}
-		if isNilMappingValue(value) {
-			if definition.Required && !definition.Nullable {
-				return out, missing(definition, path)
-			}
-			out[key] = nil
-			continue
-		}
-		decoded := false
-		if definition.Decode != "" {
-			decodedValue, err := env.Decode(definition.Decode, value)
-			if err != nil {
-				return out, newError(definition.Error, 400, mappingValueError(path, err.Error()))
-			}
-			value = decodedValue
-			decoded = true
-		}
-		if value == nil {
-			if definition.Required && !definition.Nullable {
-				return out, missing(definition, path)
-			}
-			out[key] = nil
-			continue
-		}
-		if len(definition.Children) > 0 {
-			if isStructuredMappingType(definition.Type) && isTextMappingValue(value) {
-				decoded, err := env.Decode("json", value)
-				if err != nil {
-					return out, newError(definition.Error, 400, mappingValueError(path, err.Error()))
-				}
-				value = decoded
-			}
-			converted, result := mapChildren(env, field.children, value, path, definition.Error)
-			if result != nil {
-				return out, result
-			}
-			value = converted
-		}
-		converted, err := convert(env, definition.Type, value, definition)
+		value, err := field.apply(env, value, prefix)
 		if err != nil {
-			return out, newError(definition.Error, 400, mappingValueError(path, err.Error()))
+			return out, err
 		}
-		if definition.Valid != nil && !definition.Valid(converted, definition) {
-			return out, newError(definition.Error, 400, "invalid argument: "+path)
-		}
-		if definition.Value != nil {
-			converted = definition.Value(converted, definition)
-		}
-		if definition.Required && !definition.Nullable && definition.Default == nil && IsEmpty(converted) {
-			return out, missing(definition, path)
-		}
-		if isNilMappingValue(converted) {
-			if definition.Required && !definition.Nullable {
-				return out, missing(definition, path)
-			}
-			out[key] = nil
-			continue
-		}
-		if definition.Encode != "" && !decoded {
-			encoded, err := env.Encode(definition.Encode, converted)
-			if err != nil {
-				return out, newError(definition.Error, 400, mappingValueError(path, err.Error()))
-			}
-			converted = encoded
-		}
-		out[key] = converted
+		out[field.name] = value
 	}
 	return out, nil
+}
+
+// apply maps one value that is present or has a default.
+func (f *field) apply(env Env, value any, prefix string) (any, *Error) {
+	if IsEmpty(value) {
+		if f.Default != nil {
+			value = resolveMappingDefault(f.Default)
+		} else if f.required {
+			return nil, f.missing(prefix)
+		}
+	}
+	if isNilMappingValue(value) {
+		return f.null(prefix)
+	}
+	if f.Decode != "" {
+		decoded, err := env.Decode(f.Decode, value)
+		if err != nil {
+			return nil, f.invalid(prefix, err)
+		}
+		if decoded == nil {
+			return f.null(prefix)
+		}
+		value = decoded
+	}
+	if f.children != nil {
+		if isStructuredMappingType(f.Type) && isTextMappingValue(value) {
+			decoded, err := env.Decode("json", value)
+			if err != nil {
+				return nil, f.invalid(prefix, err)
+			}
+			value = decoded
+		}
+		mapped, failure := mapChildren(env, f.children, value, f.path(prefix), f.Error)
+		if failure != nil {
+			return nil, failure
+		}
+		value = mapped
+	}
+	converted, err := convert(env, f.Type, value, &f.Var)
+	if err != nil {
+		return nil, f.invalid(prefix, err)
+	}
+	if f.Valid != nil && !f.Valid(converted, f.Var) {
+		return nil, newError(f.Error, 400, "invalid argument: "+f.path(prefix))
+	}
+	if f.Value != nil {
+		converted = f.Value(converted, f.Var)
+	}
+	if f.required && f.Default == nil && IsEmpty(converted) {
+		return nil, f.missing(prefix)
+	}
+	if isNilMappingValue(converted) {
+		return f.null(prefix)
+	}
+	if f.Encode != "" && f.Decode == "" {
+		if converted, err = env.Encode(f.Encode, converted); err != nil {
+			return nil, f.invalid(prefix, err)
+		}
+	}
+	return converted, nil
+}
+
+// null is the result of a nil value: an error when the field is required.
+func (f *field) null(prefix string) (any, *Error) {
+	if f.required {
+		return nil, f.missing(prefix)
+	}
+	return nil, nil
+}
+
+// path names the field in errors. A top-level field may have a display Name.
+func (f *field) path(prefix string) string {
+	if prefix != "" {
+		return prefix + "." + f.name
+	}
+	if name := strings.TrimSpace(f.Name); name != "" {
+		return name
+	}
+	return f.name
+}
+
+func (f *field) missing(prefix string) *Error {
+	custom := f.Empty
+	if custom == nil {
+		custom = f.Error
+	}
+	return newError(custom, 400, "missing argument: "+f.path(prefix))
+}
+
+func (f *field) invalid(prefix string, err error) *Error {
+	return newError(f.Error, 400, mappingValueError(f.path(prefix), err.Error()))
+}
+
+func newError(custom any, code int, message string) *Error {
+	return &Error{Custom: custom, Code: code, Message: message}
 }
 
 func mapChildren(env Env, plan *Plan, value any, path string, custom any) (any, *Error) {
@@ -188,27 +188,26 @@ func mapChildren(env Env, plan *Plan, value any, path string, custom any) (any, 
 	if raw.IsValid() && (raw.Kind() == reflect.Slice || raw.Kind() == reflect.Array) {
 		result := make([]any, 0, raw.Len())
 		for index := 0; index < raw.Len(); index++ {
-			item, ok := asMapValue(raw.Index(index).Interface())
-			if !ok {
-				return nil, newError(custom, 400, mappingValueError(path+"["+strconv.Itoa(index)+"]", "expected object"))
-			}
-			mapped, res := plan.apply(env, item, base.Map{}, path+"["+strconv.Itoa(index)+"]")
-			if res != nil {
-				return nil, res
+			mapped, err := mapObject(env, plan, raw.Index(index).Interface(), path+"["+strconv.Itoa(index)+"]", custom)
+			if err != nil {
+				return nil, err
 			}
 			result = append(result, mapped)
 		}
 		return result, nil
 	}
+	return mapObject(env, plan, value, path, custom)
+}
+
+func mapObject(env Env, plan *Plan, value any, path string, custom any) (any, *Error) {
 	item, ok := asMapValue(value)
 	if !ok {
 		return nil, newError(custom, 400, mappingValueError(path, "expected object"))
 	}
-	mapped, res := plan.apply(env, item, base.Map{}, path)
-	return mapped, res
+	return plan.apply(env, item, base.Map{}, path)
 }
 
-func convert(env Env, typeName string, value any, definition base.Var) (any, error) {
+func convert(env Env, typeName string, value any, definition *base.Var) (any, error) {
 	if definition.Value != nil {
 		return value, nil
 	}
@@ -217,14 +216,8 @@ func convert(env Env, typeName string, value any, definition base.Var) (any, err
 		return value, nil
 	}
 	if elementType, ok := mappingArrayElementType(typeName); ok {
-		if text, ok := value.(string); ok {
-			decoded, err := env.Decode("json", text)
-			if err != nil {
-				return nil, err
-			}
-			value = decoded
-		} else if bytes, ok := value.([]byte); ok {
-			decoded, err := env.Decode("json", bytes)
+		if isTextMappingValue(value) {
+			decoded, err := env.Decode("json", value)
 			if err != nil {
 				return nil, err
 			}
@@ -237,7 +230,7 @@ func convert(env Env, typeName string, value any, definition base.Var) (any, err
 		converted := make([]any, raw.Len())
 		for index := 0; index < raw.Len(); index++ {
 			var err error
-			converted[index], err = convert(env, elementType, raw.Index(index).Interface(), base.Var{})
+			converted[index], err = convert(env, elementType, raw.Index(index).Interface(), &base.Var{})
 			if err != nil {
 				return nil, err
 			}
@@ -245,11 +238,11 @@ func convert(env Env, typeName string, value any, definition base.Var) (any, err
 		return converted, nil
 	}
 	if valid, convertValue, ok := env.Type(typeName); ok && (valid != nil || convertValue != nil) {
-		if valid != nil && !valid(value, definition) {
+		if valid != nil && !valid(value, *definition) {
 			return nil, fmt.Errorf("invalid value")
 		}
 		if convertValue != nil {
-			return convertValue(value, definition), nil
+			return convertValue(value, *definition), nil
 		}
 		return value, nil
 	}
@@ -258,9 +251,9 @@ func convert(env Env, typeName string, value any, definition base.Var) (any, err
 		if bytes, ok := value.([]byte); ok {
 			return string(bytes), nil
 		}
-		return fmt.Sprint(value), nil
+		return textValue(value), nil
 	case "bool", "boolean":
-		return strconv.ParseBool(fmt.Sprint(value))
+		return strconv.ParseBool(textValue(value))
 	case "int", "int8", "int16", "int32", "int64":
 		bits := 64
 		if len(typeName) > 3 {
@@ -278,24 +271,21 @@ func convert(env Env, typeName string, value any, definition base.Var) (any, err
 		if len(typeName) > 5 {
 			bits, _ = strconv.Atoi(typeName[5:])
 		}
-		return strconv.ParseFloat(fmt.Sprint(value), bits)
+		return strconv.ParseFloat(textValue(value), bits)
 	case "json", "jsonb", "object", "map":
-		if _, ok := value.(string); ok {
+		if isTextMappingValue(value) {
 			return env.Decode("json", value)
 		}
-		if _, ok := value.([]byte); ok {
-			return env.Decode("json", value)
-		}
-		return value, nil
 	}
 	return value, nil
 }
 
-func mappingPath(prefix, key string) string {
-	if prefix == "" {
-		return key
+// textValue is fmt.Sprint without formatting a string again.
+func textValue(value any) string {
+	if text, ok := value.(string); ok {
+		return text
 	}
-	return prefix + "." + key
+	return fmt.Sprint(value)
 }
 
 func mappingValueError(path, message string) string {
@@ -409,7 +399,7 @@ func integerText(value any) string {
 			return strconv.FormatFloat(number, 'f', 0, 64)
 		}
 	}
-	return fmt.Sprint(value)
+	return textValue(value)
 }
 
 func mappingArrayElementType(typeName string) (string, bool) {

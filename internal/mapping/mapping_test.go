@@ -36,7 +36,7 @@ func TestIntegerConversionPreservesValuesAndBounds(t *testing.T) {
 		{"negative zero", "uint64", math.Copysign(0, -1), uint64(0)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := convert(noEnv{}, test.kind, test.input, Var{})
+			got, err := convert(noEnv{}, test.kind, test.input, &Var{})
 			if err != nil || got != test.want {
 				t.Fatalf("convert(%s, %v) = %#v, %v; want %#v", test.kind, test.input, got, err, test.want)
 			}
@@ -62,7 +62,7 @@ func TestIntegerConversionRejectsFractionalAndOutOfRangeValues(t *testing.T) {
 		{"fraction string", "int64", "1.5"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got, err := convert(noEnv{}, test.kind, test.input, Var{}); err == nil {
+			if got, err := convert(noEnv{}, test.kind, test.input, &Var{}); err == nil {
 				t.Fatalf("convert(%s, %v) accepted invalid integer: %#v", test.kind, test.input, got)
 			}
 		})
