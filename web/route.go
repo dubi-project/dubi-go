@@ -141,7 +141,10 @@ func (r *route) bind(ctx *Context) {
 func (r *route) serve(ctx *Context) {
 	request := ctx.HTTP.Request
 	ctx.Query = resetMap(ctx.Query)
-	queryValuesInto(ctx.Query, request)
+	if err := queryValuesInto(ctx.Query, request); err != nil {
+		ctx.Failed(dubi.ErrorResult(err))
+		return
+	}
 	values := assignMap(ctx.Input, ctx.Params)
 	maps.Copy(values, ctx.Query)
 	form, files, err := requestFormValues(request, ctx.Form)

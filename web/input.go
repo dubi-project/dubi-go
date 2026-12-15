@@ -9,6 +9,7 @@ import (
 	stdhttp "net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -57,7 +58,9 @@ func requestFormValues(request *stdhttp.Request, result Map) (Map, map[string][]
 	if err != nil {
 		return nil, nil, err
 	}
-	assignValues(result, request.PostForm)
+	if err := assignValues(result, request.PostForm); err != nil {
+		return nil, nil, err
+	}
 	if request.MultipartForm != nil {
 		for key, values := range request.MultipartForm.File {
 			files[key] = append([]*multipart.FileHeader(nil), values...)
@@ -170,30 +173,75 @@ func unescapePathValue(value string) string {
 	return unescaped
 }
 
-func queryValuesInto(values Map, request *stdhttp.Request) {
-	if request.URL != nil && request.URL.RawQuery != "" {
-		assignValues(values, request.URL.Query())
+func queryValuesInto(values Map, request *stdhttp.Request) error {
+	if request.URL == nil || request.URL.RawQuery == "" {
+		return nil
 	}
+	return assignValues(values, request.URL.Query())
 }
+
+const (
+	// maxInputGaps bounds the array elements that no key of a query or form
+	// fills, so x[1000000000]=1 cannot allocate the array it names.
+	maxInputGaps = 1000
+	// maxInputDepth bounds the parts of one key; nesting is recursive.
+	maxInputDepth = 100
+)
+
+var (
+	errInputIndex = fmt.Errorf("input arrays skip more than %d elements", maxInputGaps)
+	errInputDepth = fmt.Errorf("input key has more than %d levels", maxInputDepth)
+)
 
 // assignValues adds decoded query or form values; a repeated key becomes a
 // list.
-func assignValues(target Map, source url.Values) {
+func assignValues(target Map, source url.Values) error {
+	input := inputAssigner{source: source, elements: maxInputGaps}
 	for key, items := range source {
-		if len(items) == 1 {
-			assignInputValue(target, key, items[0])
-		} else if len(items) > 1 {
-			assignInputValue(target, key, append([]string(nil), items...))
+		tokens := inputPathTokens(key)
+		if len(tokens) == 0 || len(items) == 0 {
+			continue
+		}
+		if len(tokens) > maxInputDepth {
+			return errInputDepth
+		}
+		var value any = items[0]
+		if len(items) > 1 {
+			value = slices.Clone(items)
+		}
+		input.assign(target, tokens, value)
+		if input.exceeded {
+			return errInputIndex
 		}
 	}
+	return nil
 }
 
-func assignInputValue(target Map, key string, value any) {
-	tokens := inputPathTokens(key)
-	if len(tokens) == 0 {
-		return
+// inputAssigner stores the values of source at nested keys. elements is how
+// many array elements indexes may still create.
+type inputAssigner struct {
+	source   url.Values
+	elements int
+	counted  bool
+	exceeded bool
+}
+
+// grow reports whether an index may create missing elements and its own.
+func (a *inputAssigner) grow(missing int) bool {
+	if missing >= a.elements && !a.counted {
+		// A key fills at most one element per level, so an array without
+		// gaps stays valid at any size and in any key order.
+		a.counted = true
+		for key := range a.source {
+			a.elements += strings.Count(key, "[") + strings.Count(key, ".")
+		}
 	}
-	assignInputTokens(target, tokens, value)
+	if missing >= a.elements {
+		a.exceeded = true
+		return false
+	}
+	a.elements -= missing + 1
+	return true
 }
 
 func inputPathTokens(key string) []string {
@@ -229,15 +277,15 @@ func inputPathTokens(key string) []string {
 	return tokens
 }
 
-// assignInputTokens stores value at a path such as user.name, tags[] or
+// assign stores value at a path such as user.name, tags[] or
 // users[0].id, creating Maps and arrays on the way.
-func assignInputTokens(target Map, tokens []string, value any) {
+func (a *inputAssigner) assign(target Map, tokens []string, value any) {
 	key, rest := tokens[0], tokens[1:]
 	if key == "" {
 		return
 	}
 	if len(rest) == 0 || !isArrayToken(rest[0]) {
-		target[key] = nestInput(target[key], rest, value)
+		target[key] = a.nest(target[key], rest, value)
 		return
 	}
 	items, _ := target[key].([]any)
@@ -249,19 +297,22 @@ func assignInputTokens(target Map, tokens []string, value any) {
 		if len(rest) == 0 {
 			items = appendInputArrayValue(items, value)
 		} else {
-			items = append(items, nestInput(nil, rest, value))
+			items = append(items, a.nest(nil, rest, value))
 		}
 	} else if index, err := strconv.Atoi(position); err == nil && index >= 0 {
-		for len(items) <= index {
-			items = append(items, nil)
+		if missing := index - len(items); missing >= 0 {
+			if !a.grow(missing) {
+				return
+			}
+			items = append(items, make([]any, missing+1)...)
 		}
-		items[index] = nestInput(items[index], rest, value)
+		items[index] = a.nest(items[index], rest, value)
 	}
 	target[key] = items
 }
 
-// nestInput returns value, or current as a Map with value at the path rest.
-func nestInput(current any, rest []string, value any) any {
+// nest returns value, or current as a Map with value at the path rest.
+func (a *inputAssigner) nest(current any, rest []string, value any) any {
 	if len(rest) == 0 {
 		return value
 	}
@@ -269,7 +320,7 @@ func nestInput(current any, rest []string, value any) any {
 	if child == nil {
 		child = Map{}
 	}
-	assignInputTokens(child, rest, value)
+	a.assign(child, rest, value)
 	return child
 }
 

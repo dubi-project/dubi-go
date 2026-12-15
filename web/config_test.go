@@ -24,9 +24,9 @@ import (
 
 func TestParseSingleHTTPConfig(t *testing.T) {
 	config, err := parseConfig(Map{
-		"port":    8080,
-		"setting": Map{"gzip": true},
-		"cross":   Map{"origins": []any{"https://example.com"}},
+		"port":     8080,
+		"settings": Map{"gzip": true},
+		"cross":    Map{"origins": []any{"https://example.com"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestParseSingleHTTPConfig(t *testing.T) {
 }
 
 func TestRemovedHTTPConfigIsRejected(t *testing.T) {
-	for _, key := range []string{"servers", "server", "sites", "site", "domains", "domain", "hosts", "tls"} {
+	for _, key := range []string{"servers", "server", "sites", "site", "domains", "domain", "hosts", "tls", "setting", "option", "max_body_bytes", "trusted_proxies"} {
 		if _, err := parseConfig(Map{key: Map{}}); err == nil || !strings.Contains(err.Error(), "web."+key) {
 			t.Fatalf("%s: err = %v", key, err)
 		}
@@ -388,7 +388,7 @@ func TestHTTPMultipartUploadsAndNestedValues(t *testing.T) {
 func TestHTTPTrustedProxyAndCompression(t *testing.T) {
 	port := freePort(t)
 	configPath := filepath.Join(t.TempDir(), "web-proxy.json")
-	data := fmt.Sprintf(`{"web":{"port":%d,"option":{"compress":true,"trusted_proxies":["127.0.0.1"]}}}`, port)
+	data := fmt.Sprintf(`{"web":{"port":%d,"options":{"compress":true,"trusted_proxies":["127.0.0.1"]}}}`, port)
 	if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}

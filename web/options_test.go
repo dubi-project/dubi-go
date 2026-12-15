@@ -3,29 +3,14 @@ package web
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
 )
 
-func TestOptionsAliases(t *testing.T) {
-	config, err := parseConfig(Map{
-		"read_timeout": "30s", // Legacy flat values are the lowest priority.
-		"option":       Map{"read_timeout": "20s", "write_timeout": "40s", "trusted_proxy": []any{"10.0.0.1"}},
-		"options": Map{
-			"read_timeout": "10s", "read_header_timeout": "2s", "compress": true,
-			"max_body_bytes": 4096, "max_concurrency": 16,
-		},
-	})
+func TestConfigCloneDoesNotShareOptions(t *testing.T) {
+	config, err := parseConfig(Map{"options": Map{"trusted_proxies": []any{"10.0.0.1"}}})
 	if err != nil {
 		t.Fatal(err)
-	}
-	options := config.Options
-	if options.ReadTimeout != 10*time.Second || options.WriteTimeout != 40*time.Second || options.ReadHeaderTimeout != 2*time.Second {
-		t.Fatalf("alias priority: %+v", options)
-	}
-	if !reflect.DeepEqual(options.TrustedProxies, []string{"10.0.0.1"}) {
-		t.Fatalf("legacy proxy alias did not replace the default: %v", options.TrustedProxies)
 	}
 	clone := config.Clone()
 	clone.Options.TrustedProxies[0] = "cloned"
@@ -34,9 +19,8 @@ func TestOptionsAliases(t *testing.T) {
 	}
 }
 
-func TestSettingsMergeWebSiteAndAliases(t *testing.T) {
+func TestSettingsMergeWebAndSite(t *testing.T) {
 	config, err := parseConfig(Map{
-		"setting":  Map{"legacy": true, "shared": "legacy"},
 		"settings": Map{"root": true, "shared": "root"},
 	})
 	if err != nil {
@@ -47,7 +31,7 @@ func TestSettingsMergeWebSiteAndAliases(t *testing.T) {
 	}
 	server := newServerState(config, map[string]Site{"api": {Settings: Map{"site": true, "shared": "site"}}})
 	settings := server.settingsForSite("api")
-	want := Map{"legacy": true, "root": true, "site": true, "shared": "site"}
+	want := Map{"root": true, "site": true, "shared": "site"}
 	if !reflect.DeepEqual(settings, want) {
 		t.Fatalf("merged settings = %v, want %v", settings, want)
 	}
@@ -58,8 +42,9 @@ func TestSettingsMergeWebSiteAndAliases(t *testing.T) {
 
 func TestOptionsAndSettingsRejectMalformedGroups(t *testing.T) {
 	for _, section := range []Map{
-		{"option": "bad"}, {"options": []any{}}, {"setting": false}, {"settings": 1},
+		{"options": "bad"}, {"options": []any{}}, {"settings": false}, {"settings": 1},
 		{"options": Map{"read_header_timeuot": "1s"}},
+		{"options": Map{"trusted_proxy": "10.0.0.1"}},
 		{"options": Map{"read_timeout": "-1s"}},
 		{"options": Map{"max_concurrency": -1}},
 	} {

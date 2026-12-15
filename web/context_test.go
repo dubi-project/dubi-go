@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -116,12 +117,13 @@ func TestRouterAuthUsesKindAndCookie(t *testing.T) {
 	}
 }
 
-func TestAssignInputValueNested(t *testing.T) {
+func TestAssignValuesNested(t *testing.T) {
 	values := Map{}
-	assignInputValue(values, "users[0].name", "Ada")
-	assignInputValue(values, "users[1].name", "Grace")
-	assignInputValue(values, "tags[]", "go")
-	assignInputValue(values, "tags[]", "dubi")
+	if err := assignValues(values, url.Values{
+		"users[0].name": {"Ada"}, "users[1].name": {"Grace"}, "tags[]": {"go", "dubi"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	users, ok := values["users"].([]any)
 	if !ok || len(users) != 2 || users[0].(Map)["name"] != "Ada" || users[1].(Map)["name"] != "Grace" {
 		t.Fatalf("users = %#v", values["users"])

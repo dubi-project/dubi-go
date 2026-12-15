@@ -150,9 +150,8 @@ web:
 防止慢连接长期占用连接。`max_body_bytes` 超限返回 413。`max_concurrency` 限制同时处理的请求数，
 超限立即返回 503 并带 `Retry-After: 1`。
 
-配置键统一使用 `options`、`settings`，同时兼容单数 `option`、`setting`。
-同层单复数配置按字段合并，复数键优先；旧的顶层超时、限制等字段也保留兼容，
-优先级为 `options` > `option` > 旧顶层字段。Go 字段统一为 `Config.Options`（`ServerOptions`）、`Config.Settings`。
+配置键只有 `options` 和 `settings`。旧写法（`option`、`setting`、`trusted_proxy`，以及直接写在 `web`
+下的超时和限制）不再支持，启动时会报错。Go 字段为 `Config.Options`（`ServerOptions`）、`Config.Settings`。
 
 ## 站点
 
@@ -234,7 +233,8 @@ web.Router{
 ## 参数、Loading 和响应
 
 - `Args` 校验并转换路径、查询、表单和 JSON Body 参数。
-- Query 和 Form 支持 `user.name`、`users[0].id`、`tags[]` 这样的嵌套键。
+- Query 和 Form 支持 `user.name`、`users[0].id`、`tags[]` 这样的嵌套键。Query 和 Form 各自的数组里，没有赋值的空位
+  最多约 1000 个，一个键最多 100 层，超出返回 400。
 - Multipart 文件可通过 `ctx.Upload(name)` 或 `ctx.Uploads(name)` 读取。
 - `Loading` 在路由 Action 前调用 Method/Service，并把结果放入 `ctx.Locals`。
 - `Data` 在 `Answer` 输出前映射响应数据。

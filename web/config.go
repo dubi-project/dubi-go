@@ -82,20 +82,17 @@ func (o ServerOptions) Clone() ServerOptions {
 	return o
 }
 
-// configGroup merges legacy singular keys before canonical plural keys. A
-// plural value wins for the same field; unrelated legacy fields are preserved.
-func configGroup(section Map, plural, singular string) (Map, error) {
-	var result Map
-	for _, name := range []string{singular, plural} {
-		if value, exists := section[name]; exists {
-			fields, ok := config.Section(value)
-			if !ok {
-				return nil, fmt.Errorf("web.%s must be an object", name)
-			}
-			result = mergeMap(result, fields)
-		}
+// configGroup returns the object at section[name], or nil without one.
+func configGroup(section Map, name string) (Map, error) {
+	value, exists := section[name]
+	if !exists {
+		return nil, nil
 	}
-	return result, nil
+	fields, ok := config.Section(value)
+	if !ok {
+		return nil, fmt.Errorf("web.%s must be an object", name)
+	}
+	return fields, nil
 }
 
 var serverOptionNames = []string{
@@ -105,37 +102,13 @@ var serverOptionNames = []string{
 }
 
 func parseOptions(section Map, defaults ServerOptions) (ServerOptions, error) {
-	// Old flat keys remain valid, but nested option/options fields take priority.
-	fields := Map{}
-	for _, name := range serverOptionNames {
-		if value, exists := section[name]; exists {
-			fields[name] = value
-		}
+	fields, err := configGroup(section, "options")
+	if err != nil {
+		return ServerOptions{}, err
 	}
-	if value, exists := section["trusted_proxy"]; exists {
-		if _, present := fields["trusted_proxies"]; !present {
-			fields["trusted_proxies"] = value
-		}
-	}
-	for _, name := range []string{"option", "options"} {
-		if value, exists := section[name]; exists {
-			overlay, ok := config.Section(value)
-			if !ok {
-				return ServerOptions{}, fmt.Errorf("web.%s must be an object", name)
-			}
-			for key, value := range overlay {
-				if key == "trusted_proxy" {
-					if _, present := overlay["trusted_proxies"]; present {
-						continue
-					}
-					key = "trusted_proxies"
-				}
-				known := slices.Contains(serverOptionNames, key)
-				if !known {
-					return ServerOptions{}, fmt.Errorf("web.%s: unknown field %q", name, key)
-				}
-				fields[key] = value
-			}
+	for _, key := range sortedKeys(fields) {
+		if !slices.Contains(serverOptionNames, key) {
+			return ServerOptions{}, fmt.Errorf("web.options: unknown field %q", key)
 		}
 	}
 	return ServerOptions{
@@ -164,6 +137,8 @@ var removedConfigKeys = map[string]string{
 	"domain":  "every host is accepted; a request selects a Site by its host labels",
 	"hosts":   "every host is accepted; a request selects a Site by its host labels",
 	"tls":     "terminate TLS in the reverse proxy",
+	"setting": "use web.settings",
+	"option":  "use web.options",
 }
 
 func parseConfig(section Map) (Config, error) {
@@ -172,11 +147,16 @@ func parseConfig(section Map) (Config, error) {
 			return Config{}, fmt.Errorf("web.%s is not supported: %s", key, removedConfigKeys[key])
 		}
 	}
+	for _, name := range serverOptionNames {
+		if _, exists := section[name]; exists {
+			return Config{}, fmt.Errorf("web.%s is not supported: use web.options.%s", name, name)
+		}
+	}
 	options, err := parseOptions(section, defaultOptions())
 	if err != nil {
 		return Config{}, err
 	}
-	settings, err := configGroup(section, "settings", "setting")
+	settings, err := configGroup(section, "settings")
 	if err != nil {
 		return Config{}, err
 	}
@@ -186,7 +166,7 @@ func parseConfig(section Map) (Config, error) {
 		Port:     int(config.Int64(section["port"])),
 		Static:   config.String(section["static"]),
 		Require:  config.Bool(section["require"]),
-		Settings: settings,
+		Settings: settings.Clone(),
 		Cross:    cross.Clone(),
 		Options:  options,
 	}
