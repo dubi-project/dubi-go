@@ -9,6 +9,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
 	"github.com/dubi-project/dubi-go/internal/config"
 )
 
@@ -376,7 +377,7 @@ func (rt *process) Setup(ctx context.Context) error {
 	globalRegistry.Freeze()
 	freezeModules()
 	for _, entry := range registered {
-		if profile, ok := deref(entry.Value).(Profile); ok {
+		if profile, ok := basic.Deref(entry.Value).(Profile); ok {
 			profiles[entry.Name] = profile
 			continue
 		}

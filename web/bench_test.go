@@ -205,3 +205,28 @@ func BenchmarkHTTPNotFoundEndToEnd(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkHTTPRouteBehindProxy is the usual deployment: default options, a
+// local reverse proxy and a browser on another origin.
+func BenchmarkHTTPRouteBehindProxy(b *testing.B) {
+	server := newServerState(Config{Options: defaultOptions(), Cross: Map{"origins": "https://app.example.test"}}, nil)
+	if err := server.register(map[string]Router{
+		"user": {Uri: "/users/{id}", Action: func(ctx *Context) { ctx.Status(http.StatusNoContent) }},
+	}, nil, nil); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "http://example.test/users/u-1", nil)
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Forwarded-For", "203.0.113.9")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("Origin", "https://app.example.test")
+	writer := &benchmarkWriter{header: make(http.Header)}
+	b.ReportAllocs()
+	for b.Loop() {
+		writer.reset()
+		server.serveHTTP(writer, request)
+		if writer.code != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.code)
+		}
+	}
+}

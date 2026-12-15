@@ -175,14 +175,8 @@ func (ctx *Context) prepare() error {
 			result = dubi.OK
 		}
 		data := ctx.Data
-		if result.OK() && data != nil && len(ctx.responseVars) > 0 {
-			var mapped Map
-			var res Res
-			if ctx.responsePlan != nil {
-				mapped, res = host.ApplyMapping(ctx.responsePlan, data)
-			} else {
-				mapped, res = dubi.Mapping(ctx.responseVars, data)
-			}
+		if result.OK() && data != nil && ctx.route != nil && ctx.route.data != nil {
+			mapped, res := host.ApplyMapping(ctx.route.data, data)
 			if res != nil && res.Fail() {
 				return res
 			}
@@ -271,40 +265,38 @@ func (ctx *Context) write() {
 			ctx.Code = stdhttp.StatusNoContent
 		}
 	}
-	if etag := ctx.HTTP.Response.Header().Get("ETag"); etag != "" && etagMatches(ctx.HTTP.Request.Header.Get("If-None-Match"), etag) {
-		ctx.HTTP.Response.WriteHeader(stdhttp.StatusNotModified)
-		ctx.Code = ctx.output.code
+	response, request := ctx.HTTP.Response, ctx.HTTP.Request
+	defer func() { ctx.Code = ctx.output.code }()
+	if file, ok := ctx.Body.(fileContent); ok {
+		response.Header().Set("ETag", file.etag)
+	}
+	if etag := response.Header().Get("ETag"); etag != "" && etagMatches(request.Header.Get("If-None-Match"), etag) {
+		response.WriteHeader(stdhttp.StatusNotModified)
 		return
 	}
+	sendBody := ctx.Body != nil && request.Method != stdhttp.MethodHead && bodyAllowed(ctx.Code)
 	switch body := ctx.Body.(type) {
 	case redirectBody:
-		stdhttp.Redirect(ctx.HTTP.Response, ctx.HTTP.Request, body.url, ctx.Code)
+		stdhttp.Redirect(response, request, body.url, ctx.Code)
 	case fileContent:
-		ctx.HTTP.Response.Header().Set("ETag", body.etag)
-		if etagMatches(ctx.HTTP.Request.Header.Get("If-None-Match"), body.etag) {
-			ctx.HTTP.Response.WriteHeader(stdhttp.StatusNotModified)
-			ctx.Code = ctx.output.code
-			return
-		}
-		stdhttp.ServeContent(ctx.HTTP.Response, ctx.HTTP.Request, body.name, body.modified, body.file)
+		stdhttp.ServeContent(response, request, body.name, body.modified, body.file)
 	case binaryBody:
-		stdhttp.ServeContent(ctx.HTTP.Response, ctx.HTTP.Request, body.name, time.Time{}, bytes.NewReader(body.data))
+		stdhttp.ServeContent(response, request, body.name, time.Time{}, bytes.NewReader(body.data))
 	case streamBody:
-		ctx.HTTP.Response.WriteHeader(ctx.Code)
-		if ctx.HTTP.Request.Method != stdhttp.MethodHead && bodyAllowed(ctx.Code) {
-			_, _ = io.Copy(ctx.HTTP.Response, body.reader)
+		response.WriteHeader(ctx.Code)
+		if sendBody {
+			_, _ = io.Copy(response, body.reader)
 		}
 	default:
-		compress := ctx.HTTP.Request.Method != stdhttp.MethodHead && bodyAllowed(ctx.Code) && ctx.Body != nil && ctx.shouldCompress()
+		compress := sendBody && ctx.shouldCompress()
 		if compress {
 			ctx.enableCompression()
 		}
-		ctx.HTTP.Response.WriteHeader(ctx.Code)
-		if ctx.HTTP.Request.Method != stdhttp.MethodHead && bodyAllowed(ctx.Code) && ctx.Body != nil {
+		response.WriteHeader(ctx.Code)
+		if sendBody {
 			ctx.writeValue(body, compress)
 		}
 	}
-	ctx.Code = ctx.output.code
 }
 
 func (ctx *Context) writeValue(body any, compress bool) {
@@ -337,26 +329,12 @@ func (ctx *Context) enableCompression() {
 }
 
 func (ctx *Context) shouldCompress() bool {
-	if ctx == nil || ctx.HTTP.Request == nil || ctx.HTTP.Request.Method == stdhttp.MethodHead || ctx.Settings == nil {
-		return false
-	}
 	if !config.Bool(ctx.Settings["compress"]) || ctx.HTTP.Response.Header().Get("Content-Encoding") != "" {
 		return false
 	}
 	gzipQuality, wildcardQuality := -1.0, -1.0
-	for item := range strings.SplitSeq(strings.ToLower(ctx.HTTP.Request.Header.Get("Accept-Encoding")), ",") {
-		parts := strings.Split(strings.TrimSpace(item), ";")
-		if len(parts) == 0 {
-			continue
-		}
-		quality := 1.0
-		for _, parameter := range parts[1:] {
-			name, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
-			if ok && strings.TrimSpace(name) == "q" {
-				quality, _ = strconv.ParseFloat(strings.TrimSpace(value), 64)
-			}
-		}
-		switch strings.TrimSpace(parts[0]) {
+	for item := range strings.SplitSeq(ctx.HTTP.Request.Header.Get("Accept-Encoding"), ",") {
+		switch encoding, quality := acceptItem(item); encoding {
 		case "gzip":
 			gzipQuality = quality
 		case "*":

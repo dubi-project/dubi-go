@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
 	"github.com/dubi-project/dubi-go/internal/config"
 )
 
@@ -32,7 +33,7 @@ type Trigger struct {
 func (Trigger) Scope() string { return "core:trigger" }
 
 func isTrigger(value any) bool {
-	_, ok := deref(value).(Trigger)
+	_, ok := basic.Deref(value).(Trigger)
 	return ok
 }
 

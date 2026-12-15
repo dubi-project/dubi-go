@@ -1,6 +1,10 @@
 package basic
 
-import base "github.com/dubi-project/dubi-go/base"
+import (
+	"reflect"
+
+	base "github.com/dubi-project/dubi-go/base"
+)
 
 // Registration types: each value registered with dubi.Register names its
 // scope, and Foundation exempts it from Profile filtering.
@@ -83,3 +87,15 @@ func (Regular) Foundation() bool { return true }
 type Regulars map[string]Regular
 
 func (items Regulars) Registrations() map[string]any { return Entries(items) }
+
+// Deref turns a pointer registration (*T) into its value (T); a nil pointer
+// becomes nil. Modules accept both forms.
+func Deref(value any) any {
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil
+		}
+		return v.Elem().Interface()
+	}
+	return value
+}

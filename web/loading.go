@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"strings"
 
 	dubi "github.com/dubi-project/dubi-go"
@@ -23,37 +24,22 @@ func runLoading(ctx *Context, loading Loading) bool {
 		ctx.Locals = Map{}
 	}
 	for key, loader := range loading {
-		valueKey := strings.TrimSpace(loader.Value)
-		if valueKey == "" {
-			valueKey = "id"
-		}
+		valueKey := cmp.Or(strings.TrimSpace(loader.Value), "id")
 		value, ok := ctx.Args[valueKey]
 		if !ok {
 			value, ok = ctx.Input[valueKey]
 		}
 		if value == nil && loader.Required {
-			if loader.Empty != nil {
-				ctx.Failed(loader.Empty)
-			} else {
-				ctx.Failed(resultLoadingEmpty)
-			}
+			ctx.Failed(cmp.Or(loader.Empty, resultLoadingEmpty))
 			return false
 		}
 		target := strings.TrimSpace(loader.Invoke)
 		if target == "" || value == nil {
 			continue
 		}
-		argsKey := strings.TrimSpace(loader.Args)
-		if argsKey == "" {
-			argsKey = "id"
-		}
-		item := ctx.Invoke(target, Map{argsKey: value})
+		item := ctx.Invoke(target, Map{cmp.Or(strings.TrimSpace(loader.Args), "id"): value})
 		if (item == nil || (ctx.Result() != nil && ctx.Result().Fail())) && loader.Required {
-			if loader.Error != nil {
-				ctx.Failed(loader.Error)
-			} else {
-				ctx.Failed(resultLoadingError)
-			}
+			ctx.Failed(cmp.Or(loader.Error, resultLoadingError))
 			return false
 		}
 		ctx.Locals[key] = item

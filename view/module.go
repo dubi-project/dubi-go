@@ -10,6 +10,7 @@ import (
 
 	dubi "github.com/dubi-project/dubi-go"
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
 )
 
 // Module owns process-wide template configuration and helper registrations.
@@ -21,17 +22,10 @@ type Module struct {
 }
 
 func (m *Module) Register(name string, value any) {
-	switch value := value.(type) {
-	case Helper:
-		m.registerHelper(name, value)
-	case *Helper:
-		if value != nil {
-			m.registerHelper(name, *value)
-		}
+	helper, ok := basic.Deref(value).(Helper)
+	if !ok {
+		return
 	}
-}
-
-func (m *Module) registerHelper(name string, helper Helper) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.helpers == nil {

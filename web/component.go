@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	. "github.com/dubi-project/dubi-go/base"
@@ -120,96 +121,61 @@ func inheritRouter(config Router) Router {
 	copyOf.Args = config.Args.Clone()
 	copyOf.Data = config.Data.Clone()
 	copyOf.Settings = config.Settings.Clone()
-	copyOf.Loading = cloneLoading(config.Loading)
+	copyOf.Loading = maps.Clone(config.Loading)
 	copyOf.Uris = append([]string(nil), config.Uris...)
 	copyOf.Routing = nil
 	return copyOf
 }
 
+// mergeRouter applies the fields override sets to target, which owns its maps.
 func mergeRouter(target *Router, override Router) {
-	if override.Uri != "" {
-		target.Uri = override.Uri
-	}
+	setIf(&target.Uri, override.Uri)
+	setIf(&target.Name, override.Name)
+	setIf(&target.Desc, override.Desc)
+	setIf(&target.Kind, override.Kind)
+	setIf(&target.Sign, override.Sign)
+	setIf(&target.Auth, override.Auth)
 	if override.Uris != nil {
-		target.Uris = append([]string(nil), override.Uris...)
+		target.Uris = slices.Clone(override.Uris)
 	}
-	if override.Name != "" {
-		target.Name = override.Name
-	}
-	if override.Desc != "" {
-		target.Desc = override.Desc
-	}
-	if override.Kind != "" {
-		target.Kind = override.Kind
-	}
-	if override.Sign {
-		target.Sign = true
-	}
-	if override.Auth {
-		target.Auth = true
-	}
-	if override.Args != nil {
-		if target.Args == nil {
-			target.Args = Vars{}
-		}
-		for key, value := range override.Args {
-			target.Args[key] = value.Clone()
-		}
-	}
-	if override.Data != nil {
-		if target.Data == nil {
-			target.Data = Vars{}
-		}
-		for key, value := range override.Data {
-			target.Data[key] = value.Clone()
-		}
-	}
-	if override.Settings != nil {
-		if target.Settings == nil {
-			target.Settings = Map{}
-		}
-		maps.Copy(target.Settings, override.Settings)
-	}
-	if override.Loading != nil {
-		if target.Loading == nil {
-			target.Loading = Loading{}
-		}
-		maps.Copy(target.Loading, override.Loading)
-	}
+	target.Args = mergeInto(target.Args, override.Args.Clone())
+	target.Data = mergeInto(target.Data, override.Data.Clone())
+	target.Settings = mergeInto(target.Settings, override.Settings)
+	target.Loading = mergeInto(target.Loading, override.Loading)
 	target.Nullable = override.Nullable
-	if override.Action != nil {
-		target.Action = override.Action
-	}
 	if override.Actions != nil {
-		target.Actions = append([]func(*Context){}, override.Actions...)
+		target.Actions = slices.Clone(override.Actions)
 	}
-	if override.NotFound != nil {
-		target.NotFound = override.NotFound
-	}
-	if override.Error != nil {
-		target.Error = override.Error
-	}
-	if override.Failed != nil {
-		target.Failed = override.Failed
-	}
-	if override.Unsigned != nil {
-		target.Unsigned = override.Unsigned
-	}
-	if override.Unauthed != nil {
-		target.Unauthed = override.Unauthed
-	}
-	if override.Denied != nil {
-		target.Denied = override.Denied
+	setAction(&target.Action, override.Action)
+	setAction(&target.NotFound, override.NotFound)
+	setAction(&target.Error, override.Error)
+	setAction(&target.Failed, override.Failed)
+	setAction(&target.Unsigned, override.Unsigned)
+	setAction(&target.Unauthed, override.Unauthed)
+	setAction(&target.Denied, override.Denied)
+}
+
+// setIf sets target unless value is the zero value.
+func setIf[T comparable](target *T, value T) {
+	var zero T
+	if value != zero {
+		*target = value
 	}
 }
 
-func cloneLoading(values Loading) Loading {
-	if values == nil {
-		return nil
+func setAction(target *func(*Context), action func(*Context)) {
+	if action != nil {
+		*target = action
 	}
-	copyOf := make(Loading, len(values))
-	maps.Copy(copyOf, values)
-	return copyOf
+}
+
+// mergeInto copies values into target, creating it when only values is set.
+func mergeInto[M ~map[string]V, V any](target, values M) M {
+	if target == nil && values != nil {
+		target = make(M, len(values))
+	}
+	maps.Copy(target, values)
+	return target
 }
 
 // Filter contains request pipeline hooks. A hook may call Context.Next.
@@ -313,6 +279,12 @@ func (h Handler) outcome(kind string) func(*Context) {
 		return h.Denied
 	}
 	return nil
+}
+
+// outcome returns the Router's own action for one outcome kind, or nil.
+func (r *Router) outcome(kind string) func(*Context) {
+	return Handler{NotFound: r.NotFound, Error: r.Error, Failed: r.Failed,
+		Unsigned: r.Unsigned, Unauthed: r.Unauthed, Denied: r.Denied}.outcome(kind)
 }
 
 // NotFoundHandler handles a route that could not be found.

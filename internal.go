@@ -56,7 +56,7 @@ var basics = &basicModule{Registry: basic.New()}
 func init() { Mount(basics) }
 
 func (b *basicModule) Register(name string, value any) {
-	switch item := deref(value).(type) {
+	switch item := basic.Deref(value).(type) {
 	case Type:
 		b.RegisterType(name, item)
 	case Language:
@@ -170,7 +170,7 @@ var codecs = &codecModule{Registry: codec.New()}
 func init() { Mount(codecs) }
 
 func (c *codecModule) Register(name string, value any) {
-	if item, ok := deref(value).(Codec); ok {
+	if item, ok := basic.Deref(value).(Codec); ok {
 		c.Registry.Register(name, item)
 	}
 }

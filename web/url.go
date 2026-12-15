@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/url"
@@ -34,36 +35,29 @@ func (r *routeRegistry) add(original, compiled, route, uri, site string) {
 		keys = append([]string{site + "." + route}, keys...)
 	}
 	for _, key := range keys {
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key != "" {
-			if _, exists := r.routes[key]; exists {
-				continue
-			}
-			r.routes[key] = info
-		}
+		r.addKey(strings.ToLower(strings.TrimSpace(key)), info)
 	}
 	// Method-specific expansion should still allow the base route name.
 	if dot := strings.LastIndex(compiled, "."); dot > 0 {
-		base := compiled[:dot]
-		if _, exists := r.routes[base]; !exists {
-			r.routes[base] = info
-		}
+		r.addKey(compiled[:dot], info)
+	}
+}
+
+// addKey names a route; the first registration of a name keeps it.
+func (r *routeRegistry) addKey(key string, info routeInfo) {
+	if _, exists := r.routes[key]; key != "" && !exists {
+		r.routes[key] = info
 	}
 }
 
 func (r *routeRegistry) lookup(ctx *Context, name string, options Map) (routeInfo, bool) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" {
-		name = strings.ToLower(ctx.Name)
-	}
-	if strings.HasPrefix(name, "http://") || strings.HasPrefix(name, "https://") {
+	name = strings.ToLower(cmp.Or(strings.TrimSpace(name), ctx.Name))
+	if isAbsoluteURL(name) {
 		return routeInfo{uri: name}, true
 	}
-	if !strings.Contains(name, ".") {
-		if ctx.Site != "" {
-			if _, ok := r.routes[ctx.Site+"."+name]; ok {
-				name = ctx.Site + "." + name
-			}
+	if ctx.Site != "" && !strings.Contains(name, ".") {
+		if _, ok := r.routes[ctx.Site+"."+name]; ok {
+			name = ctx.Site + "." + name
 		}
 	}
 	if site, ok := options["[site]"].(string); ok && site != "" && !strings.Contains(name, ".") {
@@ -73,8 +67,13 @@ func (r *routeRegistry) lookup(ctx *Context, name string, options Map) (routeInf
 	return info, ok
 }
 
+func isAbsoluteURL(value string) bool {
+	value = strings.ToLower(value)
+	return strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://")
+}
+
 func (r *routeRegistry) uri(ctx *Context, name string, values ...Map) string {
-	if strings.HasPrefix(strings.ToLower(name), "http://") || strings.HasPrefix(strings.ToLower(name), "https://") {
+	if isAbsoluteURL(name) {
 		return name
 	}
 	options, params, query := splitURLValues(values...)
@@ -92,7 +91,7 @@ func (r *routeRegistry) url(ctx *Context, name string, values ...Map) string {
 	if !ok {
 		return name
 	}
-	if strings.HasPrefix(strings.ToLower(info.uri), "http://") || strings.HasPrefix(strings.ToLower(info.uri), "https://") {
+	if isAbsoluteURL(info.uri) {
 		return info.uri
 	}
 	path := addURLQuery(expandRoutePath(info.uri, params), query)
@@ -100,8 +99,8 @@ func (r *routeRegistry) url(ctx *Context, name string, values ...Map) string {
 }
 
 func (r *routeRegistry) siteURL(ctx *Context, site, path string, options ...Map) string {
-	values := Map{}
-	if len(options) > 0 && options[0] != nil {
+	var values Map
+	if len(options) > 0 {
 		values = options[0]
 	}
 	info := routeInfo{site: strings.ToLower(strings.TrimSpace(site))}
@@ -123,10 +122,7 @@ func (r *routeRegistry) siteURLForInfo(ctx *Context, info routeInfo, path string
 			scheme = "ws"
 		}
 	}
-	host := r.hostFor(ctx, info.site)
-	if host == "" {
-		host = "localhost"
-	}
+	host := cmp.Or(r.hostFor(ctx, info.site), "localhost")
 	if path == "" {
 		return scheme + "://" + host
 	}
@@ -158,11 +154,7 @@ func (r *routeRegistry) hostFor(ctx *Context, site string) string {
 	if site != "" && net.ParseIP(host) == nil {
 		host = site + "." + host
 	}
-	port := r.config.Port
-	if port == 0 {
-		port = DefaultPort
-	}
-	return addPort(host, port)
+	return addPort(host, cmp.Or(r.config.Port, DefaultPort))
 }
 
 func (r *routeRegistry) siteHost(rawHost, site string) string {
@@ -249,20 +241,10 @@ func addURLQuery(path string, values Map) string {
 
 func normalizeURLHost(host string) string {
 	host = strings.TrimSpace(host)
-	if parsed, _, err := net.SplitHostPort(host); err == nil {
-		return net.JoinHostPort(parsed, strings.TrimSpace(fmt.Sprint(parsePort(host))))
+	if parsed, port, err := net.SplitHostPort(host); err == nil {
+		return net.JoinHostPort(parsed, port)
 	}
 	return strings.TrimSuffix(host, ".")
-}
-
-func parsePort(host string) int {
-	_, port, err := net.SplitHostPort(host)
-	if err != nil {
-		return 0
-	}
-	var value int
-	_, _ = fmt.Sscanf(port, "%d", &value)
-	return value
 }
 
 func addPort(host string, port int) string {

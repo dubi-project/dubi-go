@@ -4,12 +4,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"mime"
 	"mime/multipart"
 	"net"
 	stdhttp "net/http"
-	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,18 +67,15 @@ type Context struct {
 	Config   Router
 	Locals   Map
 
-	nexts        []func(*Context)
-	index        int
-	handling     string
-	responseRan  bool
-	wrote        bool
-	output       *responseWriter
-	responseVars Vars
-	responsePlan *dubi.MappingPlan
-	routeHandler stdhttp.Handler
-	routePattern string
-	streams      []io.Closer
-	routes       *routeRegistry
+	nexts       []func(*Context)
+	index       int
+	handling    string
+	responseRan bool
+	wrote       bool
+	output      *responseWriter
+	route       *route // the matched route
+	streams     []io.Closer
+	routes      *routeRegistry
 	// secure is true when the client used HTTPS, directly or through a
 	// trusted reverse proxy.
 	secure bool
@@ -107,11 +101,7 @@ func (ctx *Context) ContentType() string {
 	if ctx == nil || ctx.HTTP.Request == nil {
 		return ""
 	}
-	value, _, err := mime.ParseMediaType(ctx.HTTP.Request.Header.Get("Content-Type"))
-	if err != nil {
-		return strings.TrimSpace(strings.SplitN(ctx.HTTP.Request.Header.Get("Content-Type"), ";", 2)[0])
-	}
-	return value
+	return mediaType(ctx.HTTP.Request)
 }
 
 // Accepts reports whether the request accepts one of the supplied media types.
@@ -120,34 +110,42 @@ func (ctx *Context) Accepts(types ...string) bool {
 	if ctx == nil || ctx.HTTP.Request == nil {
 		return false
 	}
-	if strings.TrimSpace(ctx.HTTP.Request.Header.Get("Accept")) == "" {
+	accept := ctx.HTTP.Request.Header.Get("Accept")
+	if strings.TrimSpace(accept) == "" || len(types) == 0 {
 		return true
 	}
-	accepted := strings.Split(ctx.HTTP.Request.Header.Get("Accept"), ",")
-	if len(types) == 0 {
-		return true
-	}
-	for _, want := range types {
-		want = strings.TrimSpace(strings.ToLower(want))
-		for _, item := range accepted {
-			parts := strings.Split(item, ";")
-			item = strings.TrimSpace(strings.ToLower(parts[0]))
-			quality := 1.0
-			for _, parameter := range parts[1:] {
-				name, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
-				if ok && strings.EqualFold(strings.TrimSpace(name), "q") {
-					quality, _ = strconv.ParseFloat(strings.TrimSpace(value), 64)
-				}
-			}
-			if quality <= 0 {
-				continue
-			}
-			if item == "" || item == "*/*" || item == want || (strings.HasSuffix(item, "/*") && strings.HasPrefix(want, strings.TrimSuffix(item, "*"))) {
+	for item := range strings.SplitSeq(accept, ",") {
+		item, quality := acceptItem(item)
+		if quality <= 0 {
+			continue
+		}
+		if item == "" || item == "*/*" {
+			return true
+		}
+		family, wildcard := strings.CutSuffix(item, "*")
+		wildcard = wildcard && strings.HasSuffix(family, "/")
+		for _, want := range types {
+			want = strings.TrimSpace(strings.ToLower(want))
+			if item == want || wildcard && strings.HasPrefix(want, family) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// acceptItem splits one item of an Accept or Accept-Encoding header into its
+// lower-case value and quality.
+func acceptItem(item string) (value string, quality float64) {
+	value, parameters, _ := strings.Cut(item, ";")
+	quality = 1
+	for parameter := range strings.SplitSeq(parameters, ";") {
+		name, text, ok := strings.Cut(parameter, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(name), "q") {
+			quality, _ = strconv.ParseFloat(strings.TrimSpace(text), 64)
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(value)), quality
 }
 
 // ClientIP returns the address resolved by the Web server's trusted proxy
@@ -484,233 +482,9 @@ func releaseContext(ctx *Context) {
 	contextPool.Put(ctx)
 }
 
-var uriParameterPattern = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(?:\.\.\.)?\}`)
-
-type pathParameter struct {
-	name    string
-	segment int
-	multi   bool
-}
-
-func compilePathParameters(uri string) []pathParameter {
-	if !strings.Contains(uri, "{") {
-		return nil
-	}
-	segments := strings.Split(strings.TrimPrefix(uri, "/"), "/")
-	parameters := make([]pathParameter, 0, strings.Count(uri, "{"))
-	pathIndex := 0
-	for _, segment := range segments {
-		matches := uriParameterPattern.FindStringSubmatch(segment)
-		if len(matches) == 2 {
-			multi := strings.HasSuffix(segment, "...}")
-			parameters = append(parameters, pathParameter{
-				name:    matches[1],
-				segment: pathIndex,
-				multi:   multi,
-			})
-			if !multi {
-				pathIndex++
-			}
-			continue
-		}
-		if segment != "" {
-			pathIndex++
-		}
-	}
-	return parameters
-}
-
-// pathParamsInto applies wildcard values compiled during route registration.
-// It mirrors ServeMux path values while avoiding a regular-expression scan of
-// the route pattern on each request.
-func pathParamsInto(params Map, request *stdhttp.Request, parameters []pathParameter) {
-	if request == nil || request.URL == nil {
-		return
-	}
-	path := request.URL.EscapedPath()
-	if path == "" {
-		path = "/"
-	}
-	path = strings.TrimPrefix(path, "/")
-	cursor, segmentIndex := 0, 0
-	for _, parameter := range parameters {
-		for segmentIndex < parameter.segment && cursor <= len(path) {
-			slash := strings.IndexByte(path[cursor:], '/')
-			if slash < 0 {
-				cursor = len(path) + 1
-				break
-			}
-			cursor += slash + 1
-			segmentIndex++
-		}
-		if cursor > len(path) {
-			continue
-		}
-		var segment string
-		if parameter.multi {
-			segment = path[cursor:]
-			cursor = len(path) + 1
-		} else {
-			slash := strings.IndexByte(path[cursor:], '/')
-			if slash < 0 {
-				segment = path[cursor:]
-				cursor = len(path) + 1
-			} else {
-				segment = path[cursor : cursor+slash]
-				cursor += slash + 1
-			}
-			segmentIndex++
-		}
-		value := unescapePathValue(segment)
-		request.SetPathValue(parameter.name, value)
-		if value != "" {
-			params[parameter.name] = value
-		}
-	}
-}
-
-func unescapePathValue(value string) string {
-	unescaped, err := url.PathUnescape(value)
-	if err != nil {
-		return value
-	}
-	return unescaped
-}
-
-func queryValuesInto(values Map, request *stdhttp.Request) {
-	if request == nil || request.URL == nil || request.URL.RawQuery == "" {
-		return
-	}
-	for key, items := range request.URL.Query() {
-		if len(items) == 1 {
-			assignInputValue(values, key, items[0])
-		} else if len(items) > 1 {
-			assignInputValue(values, key, append([]string(nil), items...))
-		}
-	}
-}
-
 func requestPeerIP(remote string) string {
 	if host, _, err := net.SplitHostPort(strings.TrimSpace(remote)); err == nil {
 		return host
 	}
 	return strings.TrimSpace(remote)
-}
-
-func assignInputValue(target Map, key string, value any) {
-	tokens := inputPathTokens(key)
-	if len(tokens) == 0 {
-		return
-	}
-	assignInputTokens(target, tokens, value)
-}
-
-func inputPathTokens(key string) []string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return nil
-	}
-	tokens := make([]string, 0, 4)
-	start := 0
-	for index := 0; index < len(key); index++ {
-		switch key[index] {
-		case '.':
-			if start < index {
-				tokens = append(tokens, key[start:index])
-			}
-			start = index + 1
-		case '[':
-			if start < index {
-				tokens = append(tokens, key[start:index])
-			}
-			end := strings.IndexByte(key[index+1:], ']')
-			if end < 0 {
-				return append(tokens, key[index:])
-			}
-			tokens = append(tokens, key[index+1:index+1+end])
-			index += end + 1
-			start = index + 1
-		}
-	}
-	if start < len(key) {
-		tokens = append(tokens, key[start:])
-	}
-	return tokens
-}
-
-func assignInputTokens(target Map, tokens []string, value any) {
-	if len(tokens) == 0 {
-		return
-	}
-	key := tokens[0]
-	if len(tokens) == 1 {
-		if key == "" {
-			return
-		}
-		target[key] = value
-		return
-	}
-	rest := tokens[1:]
-	if key == "" {
-		return
-	}
-	if isArrayToken(rest[0]) {
-		items, _ := target[key].([]any)
-		if items == nil {
-			items = []any{}
-		}
-		if rest[0] == "" {
-			if len(rest) == 1 {
-				items = appendInputArrayValue(items, value)
-			} else {
-				child := Map{}
-				assignInputTokens(child, rest[1:], value)
-				items = append(items, child)
-			}
-		} else if index, err := strconv.Atoi(rest[0]); err == nil && index >= 0 {
-			for len(items) <= index {
-				items = append(items, nil)
-			}
-			if len(rest) == 1 {
-				items[index] = value
-			} else {
-				child, _ := items[index].(Map)
-				if child == nil {
-					child = Map{}
-				}
-				assignInputTokens(child, rest[1:], value)
-				items[index] = child
-			}
-		}
-		target[key] = items
-		return
-	}
-	child, _ := target[key].(Map)
-	if child == nil {
-		child = Map{}
-	}
-	assignInputTokens(child, rest, value)
-	target[key] = child
-}
-
-func isArrayToken(token string) bool {
-	if token == "" {
-		return true
-	}
-	_, err := strconv.Atoi(token)
-	return err == nil
-}
-
-func appendInputArrayValue(items []any, value any) []any {
-	switch values := value.(type) {
-	case []string:
-		for _, item := range values {
-			items = append(items, item)
-		}
-	case []any:
-		items = append(items, values...)
-	default:
-		items = append(items, value)
-	}
-	return items
 }

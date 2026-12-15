@@ -52,13 +52,16 @@ func TestRunLoadingFailsWhenRequiredValueIsMissing(t *testing.T) {
 
 func TestRouterOutcomeOverridesPipelineHandler(t *testing.T) {
 	called := false
-	ctx := &Context{handling: "denied", Code: 403}
-	runRouterOutcome(ctx, Router{
+	ctx := &Context{handling: "denied", Code: 403, Config: Router{
 		Denied: func(ctx *Context) {
 			called = true
 			ctx.Body = "route denied"
 		},
-	})
+	}}
+	pipeline := &sitePipeline{outcomes: map[string][]func(*Context){
+		"denied": {func(*Context) { t.Error("the pipeline handler ran too") }},
+	}}
+	pipeline.handleOutcome(ctx)
 	if !called || ctx.handling != "" || ctx.Body != "route denied" {
 		t.Fatalf("route outcome = called:%v handling:%q body:%v", called, ctx.handling, ctx.Body)
 	}

@@ -108,7 +108,7 @@ func TestCORSPreflightUsesServerPolicy(t *testing.T) {
 	request.Header.Set("Origin", "https://app.example.com")
 	request.Header.Set("Access-Control-Request-Headers", "Content-Type")
 	writer := httptest.NewRecorder()
-	if !server.applyCORS(writer, request, "") {
+	if !server.pipelines[""].cors.apply(writer, request) {
 		t.Fatal("expected preflight to be handled")
 	}
 	if writer.Code != stdhttp.StatusNoContent || writer.Header().Get("Access-Control-Allow-Origin") != "https://app.example.com" || writer.Header().Get("Access-Control-Allow-Credentials") != "true" {

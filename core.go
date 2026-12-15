@@ -7,6 +7,7 @@ import (
 	"time"
 
 	. "github.com/dubi-project/dubi-go/base"
+	"github.com/dubi-project/dubi-go/internal/basic"
 	"github.com/dubi-project/dubi-go/internal/config"
 )
 
@@ -92,7 +93,7 @@ func init() {
 }
 
 func (c *coreModule) Register(name string, value any) {
-	switch item := deref(value).(type) {
+	switch item := basic.Deref(value).(type) {
 	case Method:
 		c.methods[name] = item.operation()
 	case Service:
