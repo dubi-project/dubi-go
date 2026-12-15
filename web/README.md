@@ -146,6 +146,9 @@ web:
     trusted_proxies: ["127.0.0.1", "10.0.0.0/8"]
 ```
 
+`cross` 的字段是 `allow`、`origins`、`methods`、`headers`、`credentials`、`maxage`（秒）；
+出现其他字段时启动报错，站点的 `Cross` 同样检查。
+
 `request_timeout` 会绑定到业务调用使用的 Context。`read_header_timeout` 限制读取请求头的最长时间，
 防止慢连接长期占用连接。`max_body_bytes` 超限返回 413。`max_concurrency` 限制同时处理的请求数，
 超限立即返回 503 并带 `Retry-After: 1`。

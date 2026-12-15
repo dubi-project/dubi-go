@@ -118,6 +118,11 @@ func (i *Module) Setup(hostContext *dubi.Context) error {
 	if _, err := compileSiteHosts(i.sites); err != nil {
 		return err
 	}
+	for _, name := range sortedKeys(i.sites) {
+		if err := validateCross(fmt.Sprintf("web site %q: Cross", name), i.sites[name].Cross); err != nil {
+			return err
+		}
+	}
 	server := newServerState(i.config, i.sites)
 	if err := server.register(i.routers, i.filters, i.handlers); err != nil {
 		return err

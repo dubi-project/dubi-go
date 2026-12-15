@@ -117,7 +117,6 @@ view:
   settings: {}
 ```
 
-`settings` 兼容 `setting`；同时存在时按键合并，复数形式优先。
 独立渲染未在 `Body.Data` 提供 `settings` 时，使用 View 的 Settings；Web 使用当前路由 Settings。
 
 所有模板使用同一查找顺序，首个存在的文件生效：

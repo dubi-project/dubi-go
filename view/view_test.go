@@ -196,12 +196,12 @@ func TestRenderErrorsDoNotReturnPartialOutput(t *testing.T) {
 func TestConfigDelimitersSettingsAndLocale(t *testing.T) {
 	e := testEngine(t, fstest.MapFS{
 		"views/page.html": {Data: []byte(`{{language}}|{{timezone}}|{{format "2006-01-02 15:04" .model.time}}|{{.settings.label}}|{{.settings.extra}}`)},
-	}, Map{"root": "views", "left": "{{", "right": "}}", "setting": Map{"label": "old", "extra": true}, "settings": Map{"label": "new"}}, nil)
+	}, Map{"root": "views", "left": "{{", "right": "}}", "settings": Map{"label": "new", "extra": true}}, nil)
 	output, err := e.render(Body{View: "page", Language: "en", Timezone: time.FixedZone("example", 3600), Model: Map{"time": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}})
 	if err != nil || output != "en|example|2026-01-01 01:00|new|true" {
 		t.Fatalf("output = %q, %v", output, err)
 	}
-	for _, config := range []Map{{"cache": "yes"}, {"root": ""}, {"left": ""}, {"shared": "../private"}, {"settings": 123}} {
+	for _, config := range []Map{{"cache": "yes"}, {"root": ""}, {"left": ""}, {"shared": "../private"}, {"settings": 123}, {"setting": Map{}}} {
 		if _, err := parseConfig(Map{"view": config}); err == nil {
 			t.Errorf("invalid config accepted: %v", config)
 		}

@@ -55,14 +55,15 @@ func parseConfig(global Map) (Config, error) {
 		}
 	}
 	config.Settings = Map{}
-	for _, key := range []string{"setting", "settings"} {
-		if value, exists := section[key]; exists {
-			settings, ok := conf.Section(value)
-			if !ok {
-				return config, fmt.Errorf("view: %s must be an object", key)
-			}
-			maps.Copy(config.Settings, settings.Clone())
+	if _, exists := section["setting"]; exists {
+		return config, fmt.Errorf("view: setting is not supported: use settings")
+	}
+	if value, exists := section["settings"]; exists {
+		settings, ok := conf.Section(value)
+		if !ok {
+			return config, fmt.Errorf("view: settings must be an object")
 		}
+		maps.Copy(config.Settings, settings.Clone())
 	}
 	return config, nil
 }

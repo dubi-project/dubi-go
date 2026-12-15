@@ -1,7 +1,9 @@
 package web
 
 import (
+	"fmt"
 	stdhttp "net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,22 +20,35 @@ type corsPolicy struct {
 	credentials bool
 }
 
+var crossNames = []string{"allow", "credentials", "headers", "maxage", "methods", "origins"}
+
+// validateCross rejects unknown fields: a misspelt origins next to allow
+// would admit every origin.
+func validateCross(owner string, cross Map) error {
+	for _, key := range sortedKeys(cross) {
+		if !slices.Contains(crossNames, key) {
+			return fmt.Errorf("%s: unknown field %q, want one of %s", owner, key, strings.Join(crossNames, ", "))
+		}
+	}
+	return nil
+}
+
 // compileCORSPolicy returns nil when the section does not enable CORS.
 func compileCORSPolicy(cross Map) *corsPolicy {
-	origins := config.Strings(firstPresent(cross, "origins", "origin"))
-	methods := config.Strings(firstPresent(cross, "methods", "method"))
-	headers := config.Strings(firstPresent(cross, "headers", "header"))
+	origins := config.Strings(cross["origins"])
+	methods := config.Strings(cross["methods"])
+	headers := config.Strings(cross["headers"])
 	if !config.Bool(cross["allow"]) && len(origins) == 0 && len(methods) == 0 && len(headers) == 0 {
 		return nil
 	}
 	policy := &corsPolicy{
 		origins: origins, methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS", headers: strings.Join(headers, ", "),
-		credentials: config.Bool(firstPresent(cross, "credentials", "credential")),
+		credentials: config.Bool(cross["credentials"]),
 	}
 	if len(methods) > 0 {
 		policy.methods = strings.Join(methods, ", ")
 	}
-	if maxAge := config.Int64(firstPresent(cross, "maxage", "max_age")); maxAge > 0 {
+	if maxAge := config.Int64(cross["maxage"]); maxAge > 0 {
 		policy.maxAge = strconv.FormatInt(maxAge, 10)
 	}
 	return policy

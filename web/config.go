@@ -184,7 +184,7 @@ func validateConfig(config Config) error {
 	if o.MaxHeaderBytes < 0 || o.MaxBodyBytes < 0 || o.MaxConcurrency < 0 {
 		return fmt.Errorf("web has a negative request limit")
 	}
-	return nil
+	return validateCross("web.cross", config.Cross)
 }
 
 func mergeMap(base, overlay Map) Map {
@@ -226,9 +226,4 @@ func firstStringList(value any, fallback []string) []string {
 		return append([]string(nil), fallback...)
 	}
 	return config.Strings(value)
-}
-
-func firstPresent(section Map, names ...string) any {
-	value, _ := config.First(section, names...)
-	return value
 }

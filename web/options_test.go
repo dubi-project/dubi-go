@@ -53,3 +53,24 @@ func TestOptionsAndSettingsRejectMalformedGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownCrossFieldsAreRejected(t *testing.T) {
+	for _, key := range []string{"origin", "method", "header", "credential", "max_age"} {
+		cross := Map{"allow": true, key: "x"}
+		if _, err := parseConfig(Map{"cross": cross}); err == nil {
+			t.Errorf("web.cross accepted %q", key)
+		}
+		module := &Module{}
+		module.Register("www", Site{Cross: cross})
+		if err := module.Setup(nil); err == nil {
+			t.Errorf("Site.Cross accepted %q", key)
+		}
+	}
+	module := &Module{}
+	module.Register("www", Site{Cross: Map{
+		"allow": true, "origins": "https://a.test", "methods": "GET", "headers": "X-A", "credentials": true, "maxage": 60,
+	}})
+	if err := module.Setup(nil); err != nil {
+		t.Fatal(err)
+	}
+}
