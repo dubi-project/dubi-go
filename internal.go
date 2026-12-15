@@ -230,7 +230,7 @@ func init() { Mount(tokens) }
 
 func (a *authModule) Config(global base.Map) error {
 	if section, ok := config.Section(global["auth"]); ok {
-		a.Configure(section)
+		return a.Configure(section)
 	}
 	return nil
 }

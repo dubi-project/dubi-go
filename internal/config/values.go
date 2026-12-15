@@ -4,27 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	. "github.com/dubi-project/dubi-go/base"
 )
-
-// First returns the value of the first name present in section. Names match
-// exactly first, then without regard to case.
-func First(section Map, names ...string) (any, bool) {
-	for _, name := range names {
-		if value, ok := section[name]; ok {
-			return value, true
-		}
-	}
-	for _, name := range names {
-		for key, value := range section {
-			if strings.EqualFold(strings.TrimSpace(key), name) {
-				return value, true
-			}
-		}
-	}
-	return nil, false
-}
 
 // Int64 reads an integer, a float (truncated) or a decimal string; anything
 // else is 0.

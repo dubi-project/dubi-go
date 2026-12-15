@@ -55,8 +55,17 @@ func TestExpiredAndForeignTokens(t *testing.T) {
 
 func TestConfigure(t *testing.T) {
 	a, b := New(), New()
-	a.Configure(Map{"secret": "shared", "cookie_name": "sid", "ttl": "2h"})
-	b.Configure(Map{"key": "shared", "expires": int64(60)})
+	if err := a.Configure(Map{"secret": "shared", "cookie": "sid", "ttl": "2h"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Configure(Map{"secret": "shared", "ttl": int64(60)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"key", "cookie_name", "expire", "expires"} {
+		if err := New().Configure(Map{key: "x"}); err == nil {
+			t.Errorf("accepted unknown field %q", key)
+		}
+	}
 	if a.Cookie() != "sid" || a.TTL() != 2*time.Hour || b.Cookie() != DefaultCookie || b.TTL() != time.Minute {
 		t.Fatalf("a = %q %v, b = %q %v", a.Cookie(), a.TTL(), b.Cookie(), b.TTL())
 	}

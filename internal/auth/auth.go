@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,22 +83,27 @@ func (s *Service) Reset() {
 	s.mu.Unlock()
 }
 
-// Configure applies the auth section: secret (or key), cookie (or
-// cookie_name), and ttl (or expire, expires) as a duration or seconds.
-func (s *Service) Configure(section base.Map) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if value := firstText(section, "secret", "key"); value != "" {
-		s.secret = []byte(value)
-	}
-	if value := firstText(section, "cookie", "cookie_name"); value != "" {
-		s.cookie = value
-	}
-	if value, exists := config.First(section, "ttl", "expire", "expires"); exists {
-		if ttl, ok := config.Duration(value); ok && ttl > 0 {
-			s.ttl = ttl
+// Configure applies the auth section: secret, cookie, and ttl as a duration
+// or seconds. It rejects other fields: with an ignored secret every restart
+// would draw a new one and end all logins.
+func (s *Service) Configure(section base.Map) error {
+	for _, key := range slices.Sorted(maps.Keys(section)) {
+		if key != "secret" && key != "cookie" && key != "ttl" {
+			return fmt.Errorf("auth: unknown field %q, want one of cookie, secret, ttl", key)
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value := text(section["secret"]); value != "" {
+		s.secret = []byte(value)
+	}
+	if value := text(section["cookie"]); value != "" {
+		s.cookie = value
+	}
+	if ttl, ok := config.Duration(section["ttl"]); ok && ttl > 0 {
+		s.ttl = ttl
+	}
+	return nil
 }
 
 // ClearRevoked empties the revocation table.
@@ -245,8 +251,7 @@ func newSecret() []byte {
 	return secret
 }
 
-func firstText(section base.Map, names ...string) string {
-	value, _ := config.First(section, names...)
+func text(value any) string {
 	if value == nil {
 		return ""
 	}
