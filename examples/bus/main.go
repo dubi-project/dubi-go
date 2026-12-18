@@ -25,6 +25,7 @@ func main() {
 			return dubi.Retry
 		}
 		finished <- ctx.Name
+
 		return dubi.OK
 	}})
 
